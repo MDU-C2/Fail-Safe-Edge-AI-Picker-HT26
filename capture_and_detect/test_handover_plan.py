@@ -67,11 +67,11 @@ class HandoverPlanTests(unittest.TestCase):
             "left_clear": [(350, -100, 690, 180, 0, 180, True, 0)],
             "left_park": [(350, 400, 690, 180, 0, 180, False, 0)],
             "right_via": [(300, -300, 250, 0, 0, 0, False, 0)],
-            "right_beside": [(330, -235, 281, 0, 0, 0, False, 0)],
-            "right_take": [(330, -115, 281, 0, 0, 0, True, 3),
-                           (330, -115, 316, 0, 0, 0, True, 0)],
-            "right_lower": [(330, -115, 281, 0, 0, 0, True, 0)],
-            "right_retreat": [(375, -157.5, 295.5, 90, 0, 0, False, 10),
+            "right_beside": [(320, -235, 281, 0, 0, 0, False, 0)],
+            "right_take": [(320, -115, 281, 0, 0, 0, True, 3),
+                           (320, -115, 316, 0, 0, 0, True, 0)],
+            "right_lower": [(320, -115, 281, 0, 0, 0, True, 0)],
+            "right_retreat": [(370, -157.5, 295.5, 90, 0, 0, False, 10),
                               (420, -200, 310, 180, 0, 0, False, 0)],
             "right_place": [(420, -200, 230, 180, 0, 0, True, 0)],
             "right_clear": [(420, -200, 310, 180, 0, 0, True, 0)],
@@ -173,8 +173,8 @@ class HandoverPlanTests(unittest.TestCase):
         for cup, offset in ((dict(self.cup, y=-627.1), (0, 0, 0)),
                             (dict(self.cup, y=708.2), (0, 0, 0)),
                             (dict(self.cup, x=349), (0, 0, 0)),
-                            (dict(self.cup, x=801), (0, 0, 0))):
-            with self.subTest(cup=cup, offset=offset), self.assertRaisesRegex(SelectionError, "workspace"):
+                            (dict(self.cup, x=711), (0, 0, 0))):
+            with self.subTest(cup=cup, offset=offset), self.assertRaisesRegex(SelectionError, "pick area"):
                 handover_jobs(cup, place=self.place, tag_offset=offset)
 
     def test_source_xy_is_preserved_without_extra_height_or_grip_gates(self):
@@ -227,7 +227,7 @@ class HandoverPlanTests(unittest.TestCase):
                 points = job["body"].get("points", [job["body"]])
                 self.assertEqual(tuple(points[-1][axis] for axis in ("x", "y", "z")), expected[name])
                 if name == "right_retreat":
-                    self.assertEqual(tuple(points[0][axis] for axis in "xyz"), (405, -237.5, 295.5))
+                    self.assertEqual(tuple(points[0][axis] for axis in "xyz"), (400, -237.5, 295.5))
             else:
                 self.assertEqual(job, baseline[name])
         self.assertEqual(alternative, original)

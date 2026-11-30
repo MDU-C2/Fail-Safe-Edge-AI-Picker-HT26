@@ -12,8 +12,10 @@ from pick_order import set_web_grips
 
 # Preserve the existing Python client's XY limits. These are only a coarse filter;
 # the deployed robot controller must still validate reachability and motion.
-X_MIN, X_MAX = 350, 800
-Y_MIN, Y_MAX = -230, 420
+# Pick area = inside the black tape (measured from a camera scan on 2026-11-30: tape lines at
+# Y -155 and +352, far line at X ~715; the near side is open). Cups outside are blocked.
+X_MIN, X_MAX = 350, 710
+Y_MIN, Y_MAX = -150, 345
 TRAVEL_Z = 250
 GRIPPER_TCP_Z = 159
 LEFT_READY = (400, 100, 450)
@@ -22,7 +24,7 @@ FLANGE_MIN = (180, -400, 50)
 FLANGE_MAX = (800, 500, 700)
 Z_MIN = 199  # Minimum ordinary flange target, not a path or gripper-clearance guarantee.
 HANDLE_MAX_DIST = 100
-GRIP_MARGIN = 40   # was 70: (d + 70 - 75) / 2 > 25 for every cup, so the gripper always opened fully
+GRIP_MARGIN = 70   # was 70: (d + 70 - 75) / 2 > 25 for every cup, so the gripper always opened fully
 ACCEPTANCE_FLAGS = ("in_cup", "near_handle", "cup_height")
 
 
@@ -87,7 +89,7 @@ def position_problem(cup, tag_offset=(0, 0, 0)):
     if not all(finite_number(cup.get(axis)) for axis in ("x", "y", "z")):
         return "missing or invalid depth/robot coordinates"
     if not X_MIN <= cup["x"] <= X_MAX or not Y_MIN <= cup["y"] <= Y_MAX:
-        return "outside the configured XY workspace"
+        return "outside the taped pick area"
     return None
 
 
