@@ -397,6 +397,25 @@ class WebControllerTests(unittest.TestCase):
             self.controller.submit("scan", {"request_id": request_id})
         self.assertEqual(self.fixture.captures, [])
 
+    def test_completed_pick_with_invalidated_scan_explains_how_to_continue(self):
+        self.controller.mode = "live"
+        payload = self.propose(action="goto")
+        def completed(token):
+            self.fixture.language.cancel()
+            self.fixture.session.scan_usable = False
+            return {"kind": "result", "action": "goto"}
+        self.fixture.language.confirm = completed
+        state = self.submit("confirm", **payload)
+        self.assertFalse(state["busy"])
+        self.assertFalse(state["scan_usable"])
+        self.assertFalse(state["recovery_required"])
+        self.assertIn("A fresh scan is required", state["message"])
+        self.assertIn("Scan & prepare batch", state["message"])
+        self.assertNotIn("Select another available cup", state["message"])
+        self.scan()
+        self.assertTrue(self.controller.state()["scan_usable"])
+        self.assertEqual(self.fixture.robot.jobs, [])
+
     def test_busy_worker_rejects_another_action_without_queuing_it(self):
         gate = self.fixture.capture_gate = threading.Event()
         self.addCleanup(gate.set)

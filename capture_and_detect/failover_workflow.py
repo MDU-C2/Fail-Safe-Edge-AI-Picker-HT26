@@ -579,6 +579,13 @@ class FailoverRunner:
                 if not run or run["id"] != run_id or run["phase"] not in ACTIVE:
                     self._cleanup_inactive()
                     return jobs
+                if (self.role != "primary" and isinstance(run.get("settings"), dict)
+                        and run["settings"].get("identity") != self.settings()["identity"]):
+                    # An out-of-date standby must neither take control nor
+                    # cancel work on a correctly configured primary.
+                    self.coordinator.heartbeat(run_id, "configuration_mismatch")
+                    self.output("Standby unavailable: calibration, grid or parking pose differs from the active batch.")
+                    return jobs
                 self._apply_settings(run["settings"])
                 self.coordinator.heartbeat(run_id, "waiting")
                 if not self.robot.try_begin_standby(expected_client_id=self.role,
@@ -652,6 +659,8 @@ class FailoverRunner:
         if self.role != "primary":
             raise SelectionError("Only the MacBook can start a shared batch.")
         with self._execution:
+            if self._closed.is_set():
+                raise SelectionError("This worker is closed; no batch was started.")
             capabilities = (self.coordinator.state().get("capabilities", [])
                             if self.session.continuous_batch or self._device_speeds is not None else [])
             if self.session.continuous_batch and "continuous_batches" not in capabilities:
@@ -694,7 +703,14 @@ class FailoverRunner:
                     self._release()
                 raise
             try:
-                return self._run(run_id)
+                jobs = self._run(run_id)
+                final_run = self.coordinator.state().get("run")
+                if not final_run or final_run.get("id") != run_id:
+                    raise SelectionError("Shared batch identity changed; completion is not confirmed.")
+                if final_run.get("phase") != "complete":
+                    reason = final_run.get("reason") or "The shared batch did not reach confirmed completion."
+                    raise SelectionError(f"Shared batch {final_run.get('phase', 'unknown')}: {reason}")
+                return jobs
             finally:
                 if recovery_lease:
                     self._release()
@@ -936,8 +952,9 @@ class FailoverRunner:
             before = self.robot.inspection_queue_status()
             if before["state"] == "running":
                 raise SelectionError("A gateway queue is running; wait for it to finish before recovery.")
-            if before["state"] == "done" and not target:
-                return None  # Successful history does not need deleting.
+            # Successful queue history can coexist with an untouched arm's
+            # earlier error. Explicit recovery inspects both arms while
+            # preserving that completed queue instead of skipping inspection.
             if target:
                 saved = self.coordinator.receipt(*target)
                 saved_queue = self.robot._validate_queue_status(saved.get("queue"))

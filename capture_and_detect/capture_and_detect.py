@@ -377,6 +377,7 @@ class Handover:
                 plan = handover_jobs(
                     cup, place=place, tag_offset=self.left.offset, speed=SPEED,
                     camera_z=USE_CAMERA_Z, home_after_cup=False,
+                    gripper_tcp_z=GRIPPER_TCP_Z,
                     phase_speeds={"pick_lift": PICK_SPEED, "handover": None,
                                   "flip": FLIP_SPEED, "placement": None})
                 cup["pick_z"] = self.pick_z(cup)

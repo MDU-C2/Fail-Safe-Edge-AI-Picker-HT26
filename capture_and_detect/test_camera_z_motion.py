@@ -83,9 +83,9 @@ class CameraZPlanTests(unittest.TestCase):
                     cup = dict(self.cup, z=z)
                     jobs = self.plan(left_only=left_only, cup=cup)
                     self.assertEqual(jobs, self.plan(left_only=left_only, cup=cup, camera_z=False))
-                    self.assertEqual(cup_targets(jobs)["descend_to_cup"]["z"], 229)
+                    self.assertEqual(cup_targets(jobs)["descend_to_cup"]["z"], 220)
                     if left_only:
-                        self.assertEqual(bodies(jobs)["replace_cup"]["z"], 229)
+                        self.assertEqual(bodies(jobs)["replace_cup"]["z"], 220)
 
     def test_camera_height_rounding_floor_and_high_cup_apply_to_pick_and_replace(self):
         for left_only in (False, True):
@@ -94,20 +94,48 @@ class CameraZPlanTests(unittest.TestCase):
                 with self.subTest(left_only=left_only, detected=detected):
                     jobs = self.plan(left_only=left_only, cup=dict(self.cup, z=detected), camera_z=True)
                     descent = cup_targets(jobs)["descend_to_cup"]
-                    self.assertAlmostEqual(descent["z"], tcp + 159)
+                    self.assertAlmostEqual(descent["z"], tcp + 150)
                     if left_only:
                         self.assertEqual(bodies(jobs)["replace_cup"]["z"], descent["z"])
 
-    def test_smooth_dual_arm_and_left_only_travel_at_250_tcp(self):
+    def test_ui_tcp_reduction_changes_only_computed_cup_points(self):
+        for camera_z in (False, True):
+            for height in (-30, 80, 150):
+                with self.subTest(camera_z=camera_z, height=height):
+                    cup = dict(self.cup, z=height)
+                    old = self.plan(cup=cup, camera_z=camera_z, gripper_tcp_z=159)
+                    expected = copy.deepcopy(old)
+                    targets = bodies(expected)
+                    for point in targets["approach_cup"]["points"][1:]:
+                        point["z"] -= 9
+                    targets["left_handover"]["points"][0]["z"] -= 9
+                    self.assertEqual(self.plan(cup=cup, camera_z=camera_z), expected)
+        self.assertEqual(scene(80)["hover_motion"]["gripper_tcp_z_mm"], 150)
+
+    def test_camera_floor_with_reduced_tcp_passes_dispatch_height_checks(self):
+        from robot_client import RobotClient
+        robot = RobotClient("http://offline.invalid/api/v1", {}, dry_run=True)
+        for left_only in (False, True):
+            jobs = self.plan(left_only=left_only, cup=dict(self.cup, z=-30), camera_z=True)
+            self.assertEqual(cup_targets(jobs)["descend_to_cup"]["z"], 190)
+            for job in jobs:
+                robot._check_motion_height(job)
+
+    def test_invalid_tcp_override_is_rejected(self):
+        for value in (None, True, 0, -1, "150", float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(SelectionError):
+                self.plan(gripper_tcp_z=value)
+
+    def test_travel_heights_keep_ui_tcp_compensation(self):
         for left_only in (False, True):
             for camera_z in (False, True):
                 with self.subTest(left_only=left_only, camera_z=camera_z):
                     jobs = self.plan(left_only=left_only, camera_z=camera_z)
                     result = cup_targets(jobs)
                     for name in ("approach_cup", "lift_cup"):
-                        self.assertEqual(result[name]["z"], 409)
+                        self.assertEqual(result[name]["z"], 400 if left_only else 450)
                     if left_only:
-                        self.assertEqual(bodies(jobs)["left_clear"]["z"], 409)
+                        self.assertEqual(bodies(jobs)["left_clear"]["z"], 400)
                     self.assertEqual(scene(80)["hover_motion"]["travel_tcp_z_mm"], 250)
 
     def test_camera_mode_changes_only_descent_and_same_height_replacement(self):
@@ -119,9 +147,9 @@ class CameraZPlanTests(unittest.TestCase):
                 for baseline, actual in zip(original, changed):
                     expected = copy.deepcopy(baseline)
                     if left_only and expected["name"] in {"descend_to_cup", "replace_cup"}:
-                        expected["body"]["z"] = 259
+                        expected["body"]["z"] = 250
                     elif not left_only and expected["name"] == "approach_cup":
-                        expected["body"]["points"][-1]["z"] = 259
+                        expected["body"]["points"][-1]["z"] = 250
                     self.assertEqual(actual, expected)
                 names = [job["name"] for job in changed]
                 self.assertFalse(any(job["endpoint"].endswith("/home") for job in changed))
@@ -140,7 +168,7 @@ class CameraZPlanTests(unittest.TestCase):
                                                    tag_offset=(-115, 25, offset_z)))
                     for name in ("approach_cup", "descend_to_cup", "lift_cup"):
                         self.assertEqual((result[name]["x"], result[name]["y"]), (385, 125))
-                    self.assertEqual(result["descend_to_cup"]["z"], 259)
+                    self.assertEqual(result["descend_to_cup"]["z"], 250)
         self.assertEqual(self.cup, original)
 
     def test_camera_option_requires_a_real_boolean(self):
@@ -156,12 +184,12 @@ class CameraZPlanTests(unittest.TestCase):
                 with self.subTest(left_only=left_only, value=value), self.assertRaises(SelectionError):
                     self.plan(left_only=left_only, cup=dict(self.cup, z=value), camera_z=True)
 
-    def test_grip_margin_is_40_mm_without_changing_measured_diameter(self):
+    def test_grip_margin_is_70_mm_without_changing_measured_diameter(self):
         cup = scene(80, diameter=50)["cups"][0]
         self.assertEqual(cup["diameter"], 50)
-        self.assertEqual(cup["aperture"], 90)
+        self.assertEqual(cup["aperture"], 120)
         result = bodies(self.plan(cup=cup, camera_z=True))
-        self.assertEqual(result["left_open"]["position"], 7.5)
+        self.assertEqual(result["left_open"]["position"], 22.5)
 
 
 class CameraZSessionTests(unittest.TestCase):
@@ -233,7 +261,7 @@ class CameraZSessionTests(unittest.TestCase):
                     session.scan()
                     self.execute(session)
                     self.assertEqual(capture.call_count, 1)
-                    self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 249)
+                    self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 240)
                     self.assertTrue(session.scan_usable)
 
     def test_scanned_camera_height_reaches_jobs_and_audit(self):
@@ -246,7 +274,7 @@ class CameraZSessionTests(unittest.TestCase):
                     jobs = self.execute(session)
                     self.assertEqual(robot.jobs, jobs)
                     result = cup_targets(jobs)
-                    self.assertEqual(result["descend_to_cup"]["z"], scanned + 20 + 159)
+                    self.assertEqual(result["descend_to_cup"]["z"], scanned + 20 + 150)
                     if left_only:
                         self.assertEqual(bodies(jobs)["replace_cup"]["z"], result["descend_to_cup"]["z"])
                     audit = session.inventory["cups"][0]["last_verification"]
@@ -258,7 +286,7 @@ class CameraZSessionTests(unittest.TestCase):
         session, _, robot, _ = self.session(scanned=10, fresh=19, camera_z=True)
         session.scan()
         self.execute(session)
-        self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 199)
+        self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 190)
         audit = session.inventory["cups"][0]["last_verification"]
         self.assertEqual(audit["grip_geometry"]["pick_tcp_z_mm"], 40)
 
@@ -267,14 +295,14 @@ class CameraZSessionTests(unittest.TestCase):
         session.scan()
         jobs = self.execute(session)
         self.assertEqual(robot.jobs, jobs)
-        self.assertAlmostEqual(cup_targets(jobs)["descend_to_cup"]["z"], 255.1)
+        self.assertAlmostEqual(cup_targets(jobs)["descend_to_cup"]["z"], 246.1)
         self.assertEqual(capture.call_count, 1)
 
     def test_fixed_mode_keeps_70_mm_descent_when_observed_height_changes(self):
         session, _, robot, _ = self.session(scanned=70, fresh=80)
         session.scan()
         self.execute(session)
-        self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 229)
+        self.assertEqual(cup_targets(robot.jobs)["descend_to_cup"]["z"], 220)
         audit = session.inventory["cups"][0]["last_verification"]
         self.assertEqual(audit["grip_geometry"]["pick_tcp_z_mm"], 70)
         self.assertIs(audit["motion_settings"]["camera_z"], False)

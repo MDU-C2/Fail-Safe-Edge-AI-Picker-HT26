@@ -4,7 +4,8 @@ The terminal now shares the UI's smooth motion plan. These hashes pin the
 unchanged capture/detection and storage from vision_detection4 commit
 52f54791e08709ce8e44d1f39b5687085ba8af21. Separate hashes pin the batch-end
 Home added by upstream 81c1c0a and CLI camera-height/default-gateway changes
-from upstream eb14607. Tests do not require git, Ultralytics, model
+from upstream eb14607. Depth sampling intentionally uses the central half of
+each detection, covered by test_depth_core.py. Tests do not require git, Ultralytics, model
 weights, a gateway, or a robot.
 """
 
@@ -22,9 +23,6 @@ from unittest.mock import Mock, patch
 
 
 HERE = Path(__file__).resolve().parent
-V4_SOURCE_HASHES = {
-    "depth_average.py": "bb03d016435202c2618de394bad169e255e9c1fadecafa6b27e6fcad2f082190",
-}
 V4_TERMINAL_COMPONENT_HASHES = {
     "load_token": "d4dc680e52d2e550aae214be0a69a8478c53684650e6f64e08a6212562e0b569",
     "frame_array": "7617ba1a2d9017c5f2cef9944eb920ec7eea24299b99b27a214a89dc2d7bc3ba",
@@ -75,11 +73,6 @@ def base(confidence, x):
 
 
 class V4SourceParityTests(unittest.TestCase):
-    def test_depth_averaging_is_byte_for_byte_original_v4(self):
-        for name, expected in V4_SOURCE_HASHES.items():
-            with self.subTest(file=name):
-                self.assertEqual(hashlib.sha256((HERE / name).read_bytes()).hexdigest(), expected)
-
     def test_capture_detection_and_storage_remain_original_v4(self):
         source = (HERE / "capture_and_detect.py").read_text()
         components = {node.name: ast.get_source_segment(source, node)

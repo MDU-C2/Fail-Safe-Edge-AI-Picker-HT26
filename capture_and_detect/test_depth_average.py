@@ -117,7 +117,7 @@ class DepthSamplingTests(unittest.TestCase):
         mask[:2] = mask[-2:] = False
         mask[:, :2] = mask[:, -2:] = False
         depth = np.full((15, 15), 1400, np.uint16)
-        depth[6:9, 6:9] = 800
+        depth[4:10, 4:10] = 800
         self.assertEqual(mask_depth(depth, mask), 800)
 
 
