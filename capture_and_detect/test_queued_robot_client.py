@@ -4,6 +4,7 @@ import copy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from pathlib import Path
 import threading
 from unittest.mock import Mock
 
@@ -43,6 +44,7 @@ class Gateway:
         self.calls = []
         self.replies = []
         self.submit_error = None
+        self.queue_reply = "snapshot"
         self.submit_hook = None
         self.queue_hook = None
         self.delete_error = None
@@ -95,7 +97,14 @@ class Gateway:
             self.submit_hook(self.queue)
         if self.submit_error:
             raise self.submit_error
-        return self.response({"accepted": True}, 202)
+        reply = copy.deepcopy(self.queue)
+        if self.queue_reply == "accepted":
+            reply = {"accepted": True}
+        elif self.queue_reply == "running_snapshot":
+            reply.update(state="running", finished_at=None, step=0, message=None)
+            for step in reply["steps"]:
+                step.update(state="pending", message=None)
+        return self.response(reply, 202)
 
     def get(self, url, **options):
         path = url.removeprefix(API)
@@ -384,7 +393,7 @@ def test_inspected_stale_arm_error_allows_next_queue_after_repeated_waits_and_re
         assert client.wait_for_idle_queue()["state"] == "idle"
     before = Mock(side_effect=check_again)
     gateway.submit_hook = lambda _queue: assert_no_recovery_permission(client)
-    client.execute_jobs([move()], before_send=before)
+    client.execute_jobs([move(arm="right")], before_send=before)
     before.assert_called_once()
     assert len(gateway.submissions) == 1
     assert client._acknowledged_idle_errors == {}
@@ -394,6 +403,108 @@ def test_inspected_stale_arm_error_allows_next_queue_after_repeated_waits_and_re
 
 def assert_no_recovery_permission(client):
     assert client._acknowledged_idle_errors == {}
+
+
+def test_completed_queue_inspection_acknowledges_other_arms_old_error_without_deleting(client, gateway, tmp_path):
+    expected = inspected_failure(client, gateway)
+    expected.update(state="done", message="DONE")
+    expected["steps"][0].update(state="done", message="DONE")
+    gateway.queue = copy.deepcopy(expected)
+    result = client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    assert result["queue_state"] == "done" and not result["cleared"]
+    assert result["acknowledged_arm_errors"] == ["right"]
+    assert gateway.queue == expected
+    assert not any(method in {"POST", "DELETE"} for method, _, _ in gateway.calls)
+    evidence = json.loads(Path(result["archive"]).read_text())
+    assert evidence["queue"] == expected and not evidence["clear_requested"]
+    assert client.wait_for_idle_queue() == expected
+
+
+def test_unrelated_arm_commands_keep_inspection_until_the_affected_arm_is_dispatched(client, gateway, tmp_path):
+    expected = inspected_failure(client, gateway)
+    client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    for _ in range(2):
+        client.execute_jobs([move(arm="left")])
+        assert client.wait_for_idle_queue()["state"] == "done"
+        assert list(client._acknowledged_idle_errors) == ["right"]
+    client.execute_jobs([move(arm="right")])
+    assert not client.has_acknowledged_idle_errors
+    # The fake gateway deliberately leaves the same error behind; once that
+    # arm was dispatched it is a new unconfirmed result, never the old waiver.
+    with pytest.raises(RobotCommandError, match="earlier failed-move"):
+        client.wait_for_idle_queue()
+
+
+@pytest.mark.parametrize("change", ["owner", "name", "idle", "started_at"])
+def test_external_queue_change_invalidates_untouched_arm_inspection(client, gateway, tmp_path, change):
+    expected = inspected_failure(client, gateway)
+    client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    client.execute_jobs([move(arm="left")])
+    assert client.wait_for_idle_queue()["state"] == "done"
+    if change == "owner":
+        gateway.queue["owner"] = "secondary"
+    elif change == "name":
+        gateway.queue["steps"][0]["name"] = "external_left_move"
+    elif change == "started_at":
+        gateway.queue["started_at"] = "2026-11-30T23:00:00Z"
+    else:
+        gateway.queue = {"state": "idle", "length": 0, "steps": []}
+    with pytest.raises(RobotCommandError, match="confirmed idle"):
+        client.wait_for_idle_queue()
+    assert not client.has_acknowledged_idle_errors
+
+
+def test_unconfirmed_unrelated_dispatch_discards_inspection(client, gateway, tmp_path):
+    expected = inspected_failure(client, gateway)
+    client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    gateway.submit_error = requests.Timeout("response lost")
+    with pytest.raises(RobotCommandError):
+        client.execute_jobs([move(arm="left")])
+    assert not client.has_acknowledged_idle_errors
+
+
+@pytest.mark.parametrize("queue_reply", ["snapshot", "running_snapshot", "accepted"])
+def test_both_home_after_left_error_keeps_inspection_through_cpp_queue_reply(client, gateway, tmp_path, queue_reply):
+    expected = inspected_failure(client, gateway)
+    gateway.arm_status["right"] = {"accepted": True, "message": "DONE"}
+    gateway.arm_status["left"] = {"accepted": False, "message": "ERR move failed"}
+    client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    client.end_standby()  # Manual Home acquires its own ordinary lease.
+    gateway.queue_reply = queue_reply
+    gateway.calls.clear()
+    def finished(queue):
+        arm = queue["steps"][0]["arm"]
+        if arm == "right":
+            assert list(client._acknowledged_idle_errors) == ["left"]
+        else:
+            assert not client.has_acknowledged_idle_errors
+        gateway.arm_status[arm] = {"accepted": True, "message": "DONE"}
+    gateway.submit_hook = finished
+    client.execute_jobs([home("right"), home("left")])
+    assert [body["steps"][0]["body"]["arm"] for body in gateway.submissions] == ["right", "left"]
+    posted = [i for i, call in enumerate(gateway.calls) if call[:2] == ("POST", "/robot/rws/queue")]
+    right_verified = next(i for i, call in enumerate(gateway.calls)
+                          if call[:2] == ("GET", "/robot/arms/right/joints"))
+    assert posted[0] < right_verified < posted[1]
+    assert not client.has_acknowledged_idle_errors
+
+
+@pytest.mark.parametrize("bad_reply", [
+    {}, {"accepted": False}, {"state": "running"}, {"accepted": "true"},
+])
+def test_invalid_queue_acknowledgement_does_not_keep_inspection(client, gateway, tmp_path, monkeypatch, bad_reply):
+    expected = inspected_failure(client, gateway)
+    client.recover_failed_queue(expected_queue=expected, archive_dir=tmp_path, acknowledged=True)
+    post = gateway.post
+    def reply(url, **options):
+        result = post(url, **options)
+        if url.endswith("/robot/rws/queue"):
+            result.json.return_value = bad_reply
+        return result
+    monkeypatch.setattr(requests, "post", reply)
+    steps = plan_to_queue_steps([move(arm="left")])
+    client._post("/robot/rws/queue", move={"steps": steps})
+    assert not client.has_acknowledged_idle_errors
 
 
 @pytest.mark.parametrize("state", ["failed", "cancelled"])
@@ -474,7 +585,7 @@ def test_queue_recovery_refuses_changed_queue_even_after_archiving(client, gatew
         assert evidence["queue"] == expected and evidence["state"] == "prepared"
 
 
-@pytest.mark.parametrize("queue_state,step_state", [("running", "running"), ("failed", "running"), ("done", "done")])
+@pytest.mark.parametrize("queue_state,step_state", [("running", "running"), ("failed", "running")])
 def test_recovery_cannot_cancel_running_work_or_clear_success_history(client, gateway, tmp_path, queue_state, step_state):
     expected = inspected_failure(client, gateway)
     expected["state"] = queue_state
@@ -1147,7 +1258,7 @@ def test_inspected_arm_error_is_consumed_only_at_coordinated_physical_dispatch(c
         assert client.wait_for_idle_queue()["state"] == "idle"
     coordinator.prepare_hook = preparing
     gateway.submit_hook = lambda _queue: assert_no_recovery_permission(client)
-    client.execute_jobs([move()])
+    client.execute_jobs([move(arm="right")])
     assert len(gateway.submissions) == 1
     assert client._read_pending(path)["state"] == "done"
     assert client._acknowledged_idle_errors == {}

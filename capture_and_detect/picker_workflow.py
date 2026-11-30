@@ -186,7 +186,7 @@ class Detector:
         return objects, annotated
 
     def describe(self, name, confidence, mask, depth):
-        """V4 coordinates: eroded-mask median per frame, mean of available depths."""
+        """Central-mask median per frame, then mean of available depths."""
         ys, xs = np.nonzero(mask)
         u, v = float(xs.mean()), float(ys.mean())
         depth_scale, depth_offset = depth_parameters(self.calibration)

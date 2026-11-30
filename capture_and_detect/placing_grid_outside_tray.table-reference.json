@@ -3,7 +3,7 @@
   "kind": "placement_table_reference",
   "units": "mm",
   "identity": {
-    "calibration_sha256": "48cd9fe650502ef6b182e758bc984991a24680740c3be81418c913f2c663917c",
+    "calibration_sha256": "28d1dc42a1055a7c480f4e512952e997fd0c3c3dd87ef0bf353fad6f2d52c907",
     "scale": 0.9546800114864896,
     "rotation": [
       [
@@ -28,7 +28,7 @@
       780.8365318803147
     ],
     "tag_offset_mm": [
-      -122.0,
+      -112.0,
       0.0,
       40.0
     ],
@@ -88,51 +88,25 @@
     "table_z_mm": 0.0
   },
   "source": {
-    "calibration_note": "New scale, rotation, translation and intrinsics from calibration.json session_20261126_132106. Existing grid-specific tag offset [-122, 0, 40] retained; source calibration.json remains unchanged. This retains grid assessment geometry conventions and does not change pick-height handling.",
-    "calibration_session": "session_20261126_132106",
-    "capture": "camera-recalibration-20261126",
-    "depth_processing": "Median of all 15 fresh depth frames, collected in three five-frame bursts. Pixels invalid in any frame remain invalid. Every burst independently passed empty-cell checks without a table reference or cup pixel exclusions.",
-    "depth_sha256": "722211a31966881ef8a88260a2b2a11ffed0f08dddd2b13dd97ab1d1396f05db",
-    "depth_source_sequences": [
-      27609,
-      27610,
-      27611,
-      27612,
-      27613,
-      27618,
-      27619,
-      27620,
-      27621,
-      27622,
-      27624,
-      27625,
-      27626,
-      27627,
-      27628
-    ],
+    "capture": "empty-grid-20261130-refit-x-plus10",
+    "depth_sha256": "9008a33de289a8921adab2082ff3ec70b31d6cbec2ce2a706cafc5cf573d7b1b",
     "frame_sequences": [
-      27613,
-      27622,
-      27628
+      940642,
+      940650,
+      940656
     ],
-    "grid_tag_offset_preserved_from_previous_grid_profile": [
-      -122,
-      0.0,
-      40.0
-    ],
-    "operator_confirmed_empty": true,
-    "source_calibration_sha256": "56f786beddb4731bfe1c8a450d4d24ec52525db2635d2ade103dde217496ecd2"
+    "note": "Refitted from previously verified empty-table captures for tag_offset X -112; raw depth and grid geometry unchanged."
   },
   "plane_z_mm": [
-    0.0433218587994181,
-    0.018032064604401193,
-    -13.648950272107703
+    0.08629311846732782,
+    0.004700933441953738,
+    -38.658420838947826
   ],
   "fit": {
-    "sample_count": 103915,
-    "bin_count": 15239,
-    "inlier_bin_count": 15239,
-    "rms_mm": 4.635240431384991,
-    "max_cell_residual_p99_mm": 11.17612400589221
+    "sample_count": 104113,
+    "bin_count": 14943,
+    "inlier_bin_count": 14930,
+    "rms_mm": 2.2704805496343723,
+    "max_cell_residual_p99_mm": 6.715245527957112
   }
 }

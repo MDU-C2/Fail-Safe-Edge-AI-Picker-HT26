@@ -3,9 +3,8 @@ More stable depth (Z) for capture_and_detect.py:
 
     capture_averaged(gateway, n)  RGB of the first frame + the depth of n frames averaged
                                   pixel by pixel (median, 0 = no depth is ignored)
-    mask_depth(depth, mask)       depth of an object: median inside its mask, shrunk by
-                                  EDGE_PX first, because the edge pixels mix the object
-                                  with what is behind it
+    mask_depth(depth, mask)       median depth inside the central half of the mask's
+                                  width and height, excluding background and edges
 
 The camera does not move between the frames, so the RGB of the first frame matches the
 averaged depth. Needs: numpy, opencv-python, requests (through the gateway object).
@@ -13,10 +12,9 @@ averaged depth. Needs: numpy, opencv-python, requests (through the gateway objec
 
 import time
 
-import cv2
 import numpy as np
 
-EDGE_PX = 25            # pixels taken off the mask edge before reading its depth
+DEPTH_CORE_FRACTION = 0.5  # fraction of the mask's width AND height kept for depth
 NEW_FRAME_WAIT = 2.0   # s, longest wait for the camera to deliver the next frame
 
 
@@ -68,15 +66,25 @@ def capture_averaged(gateway, n=3):
     return rgb, (depths[0] if len(depths) == 1 else average_depth(depths)), depths
 
 
-def mask_depth(depth, mask, edge_px=EDGE_PX):
-    """Median depth (mm) inside the mask, edge_px taken off its edge first; None if no depth.
-    A mask too small to shrink is used as it is."""
-    inner = mask
-    if edge_px > 0:
-        kernel = np.ones((2 * edge_px + 1, 2 * edge_px + 1), np.uint8)
-        shrunk = cv2.erode(mask.astype(np.uint8), kernel).astype(bool)
-        if shrunk.any():
-            inner = shrunk
-    vals = depth[inner]
-    vals = vals[vals > 0]                       # 0 = no depth there
+def mask_depth(depth, mask, core_fraction=DEPTH_CORE_FRACTION):
+    """Median valid depth in the central fraction of the mask's bounding box.
+
+    At 0.5, remove 25% from each side: a 100x80 mask uses its central 50x40
+    pixels, intersected with the original mask. Round up to retain tiny masks.
+    If the core has no masked/valid pixels, return None; never reuse the edges.
+    """
+    if not np.isfinite(core_fraction) or not 0 < core_fraction <= 1:
+        raise ValueError("Depth core fraction must be greater than 0 and at most 1")
+    mask = np.asarray(mask, dtype=bool)
+    ys, xs = np.nonzero(mask)
+    if not xs.size:
+        return None
+    height, width = int(ys.max() - ys.min() + 1), int(xs.max() - xs.min() + 1)
+    core_height = max(1, int(np.ceil(height * core_fraction)))
+    core_width = max(1, int(np.ceil(width * core_fraction)))
+    top = int(ys.min()) + (height - core_height) // 2
+    left = int(xs.min()) + (width - core_width) // 2
+    region = np.s_[top:top + core_height, left:left + core_width]
+    vals = depth[region][mask[region]]
+    vals = vals[np.isfinite(vals) & (vals > 0)]  # 0 = no depth there
     return float(np.median(vals)) if vals.size else None

@@ -32,7 +32,7 @@ import math
 CUP_RADIUS_MM = 50.0              # 5 cm around each cup base (neighbour count)
 
 LEFT_DOWN_RZ = 180.0              # rz of LEFT_DOWN in capture_and_detect.py: jaws along robot X
-MAX_MARGIN_MM = 40.0              # full opening = diameter + this (= GRIP_MARGIN in cup_inventory.py)
+MAX_MARGIN_MM = 70.0              # full opening = diameter + this (= GRIP_MARGIN in cup_inventory.py)
 MIN_MARGIN_MM = 10.0              # smallest opening tried in a tight spot
 MARGIN_STEP_MM = 5.0
 JAW_RADIUS_MM = 10.0              # a jaw seen from above, as a circle (finger about 20 mm wide) - MEASURE

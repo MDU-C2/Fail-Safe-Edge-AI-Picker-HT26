@@ -169,7 +169,10 @@ def pick_tcp_z(cup, *, camera_z=False):
     return max(CAMERA_Z_FLOOR, round(cup["z"] + CAMERA_Z_OFFSET, 1))
 
 
-def _pick_geometry(cup, tag_offset, *, camera_z=False, travel_z=TRAVEL_Z):
+def _pick_geometry(cup, tag_offset, *, camera_z=False, travel_z=TRAVEL_Z,
+                   gripper_tcp_z=GRIPPER_TCP_Z):
+    if not finite_number(gripper_tcp_z) or gripper_tcp_z <= 0:
+        raise SelectionError("Gripper TCP Z must be a positive finite length in mm")
     if not isinstance(cup, dict):
         raise SelectionError("Cup selection must be an object")
     reason = pick_position_problem(cup, tag_offset)
@@ -183,8 +186,8 @@ def _pick_geometry(cup, tag_offset, *, camera_z=False, travel_z=TRAVEL_Z):
         raise SelectionError("Cup aperture must be a finite width or unknown")
     ox, oy, _ = normalize_offset(tag_offset)
     x, y = cup["x"] + ox, cup["y"] + oy
-    return ((x, y, travel_z + GRIPPER_TCP_Z),
-            (x, y, pick_tcp_z(cup, camera_z=camera_z) + GRIPPER_TCP_Z),
+    return ((x, y, travel_z + gripper_tcp_z),
+            (x, y, pick_tcp_z(cup, camera_z=camera_z) + gripper_tcp_z),
             (LEFT_DOWN[0], LEFT_DOWN[1], yaw), aperture)
 
 
@@ -274,14 +277,15 @@ class _Plan:
 
 def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
                   home_speed=None, handover_offset=(0, 0, 0), camera_z=False, phase_speeds=None,
-                  home_after_cup=False, right_park_pose=None):
+                  home_after_cup=False, right_park_pose=None, gripper_tcp_z=GRIPPER_TCP_Z):
     """Adapt the smooth branch's normal per-cup plan without automatic homing.
 
     Source XY, detected yaw/aperture, optional camera height and the selected
     placement remain UI inputs. Only cup approach/descent/lift use detected yaw;
     the fixed handover keeps its tuned pose. Calibration XY is applied once.
-    Dual-arm travel uses TCP Z=250 mm; picking uses 70 mm or, with camera height,
-    max(40, cup base Z + 20), plus the 159 mm gripper length. Left-only motion
+    Dual-arm travel uses SMOOTH_TRAVEL_Z; picking uses 70 mm or, with camera
+    height, max(40, cup base Z + 20), plus gripper_tcp_z (UI default: 150 mm).
+    Terminal callers pass their own gripper compensation. Left-only motion
     keeps its existing travel height. Placement is already a flange target.
 
     Motion stretches between gripper actions are buffered RAPID paths, with
@@ -322,7 +326,8 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
     place_speed = plan.phase_speeds["placement"]
     carrying = {"max_acceleration": CARRY_MAX_ACC}
     above, pick, rotation, aperture = _pick_geometry(
-        cup, tag_offset, camera_z=camera_z, travel_z=SMOOTH_TRAVEL_Z)
+        cup, tag_offset, camera_z=camera_z, travel_z=SMOOTH_TRAVEL_Z,
+        gripper_tcp_z=gripper_tcp_z)
     place = validate_place(place)
     spot = tuple(place[axis] for axis in ("x", "y", "z"))
     place_above = (spot[0], spot[1], spot[2] + PLACE_ABOVE)

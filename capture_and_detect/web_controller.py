@@ -918,8 +918,17 @@ class WebController:
             elif (result or {}).get("kind") in ("reply", "clarify"):
                 message = "LLM response — no robot action requested: " + message
             if operation == "confirm" and (result or {}).get("kind") == "result" and self.mode == "live":
-                message = ("Robot reported the sequence complete. Select another available cup or scan again."
-                           if result["action"] in ("goto", "goto_all") else "Robot reported hover complete. Scan again.")
+                if result["action"] == "goto_all":
+                    # The batch result includes confirmed cup count and its
+                    # actual completion reason. Do not replace it with a generic success.
+                    message = result.get("message") or "Batch ended; inspect its result before starting another batch."
+                elif result["action"] == "goto":
+                    message = ("Robot reported the sequence complete. Select another available cup or scan again."
+                               if self.session.scan_usable else
+                               "Robot reported the sequence complete. A fresh scan is required before another pick. "
+                               "Choose Scan workspace to select one cup, or Scan & prepare batch for a new batch.")
+                else:
+                    message = "Robot reported hover complete. Scan again."
             with self._lock:
                 self._check_generation(generation)
                 if (assistant_request_id is not None and (result or {}).get("kind") == "proposal"

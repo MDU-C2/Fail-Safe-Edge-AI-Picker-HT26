@@ -15,14 +15,14 @@ from pick_order import set_web_grips
 X_MIN, X_MAX = 350, 800
 Y_MIN, Y_MAX = -230, 420
 TRAVEL_Z = 250
-GRIPPER_TCP_Z = 159
+GRIPPER_TCP_Z = 150  # UI flange-to-TCP Z compensation; terminal workflows keep their own value.
 LEFT_READY = (400, 100, 450)
 LEFT_DOWN = (180, 0, 180)
 FLANGE_MIN = (180, -400, 50)
 FLANGE_MAX = (800, 500, 700)
 Z_MIN = 199  # Minimum ordinary flange target, not a path or gripper-clearance guarantee.
 HANDLE_MAX_DIST = 100
-GRIP_MARGIN = 40   # was 70: (d + 70 - 75) / 2 > 25 for every cup, so the gripper always opened fully
+GRIP_MARGIN = 60   # was 70: (d + 70 - 75) / 2 > 25 for every cup, so the gripper always opened fully
 ACCEPTANCE_FLAGS = ("in_cup", "near_handle", "cup_height")
 
 
