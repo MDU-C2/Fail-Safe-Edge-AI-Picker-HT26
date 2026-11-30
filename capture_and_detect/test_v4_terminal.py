@@ -186,7 +186,7 @@ class V4TerminalTests(unittest.TestCase):
         run.handover.right.home.assert_called_once_with()
         self.assertEqual(
             [(cup["x"], cup["status"]) for cup in run.snapshots[-1]],
-            [(600.0, "placed"), (900.0, "out of reach"), (550.0, "placed"), (500.0, "placed")],
+            [(600.0, "placed"), (550.0, "placed"), (500.0, "placed")],
         )
         self.assertEqual([place["occupied"] for place in run.places["locations"]],
                          [True, True, True, False])
@@ -213,7 +213,7 @@ class V4TerminalTests(unittest.TestCase):
         self.assertEqual(run.capture.call_count, 1)
         self.assertEqual(run.handover.run.call_count, 2)
         self.assertEqual([cup["status"] for cup in run.snapshots[-1]],
-                         ["placed", "out of reach", "failed", "waiting"])
+                         ["placed", "failed", "waiting"])
         self.assertEqual([place["occupied"] for place in run.places["locations"]],
                          [True, False, False, False])
         self.assertEqual(run.save_places.call_count, 1)
@@ -242,7 +242,7 @@ class V4TerminalTests(unittest.TestCase):
         self.assertEqual(run.events, ["capture", "acquire", ("move", 600.0, False, 1), "release",
                                       "acquire", "home_left", "home_right", "release"])
         self.assertEqual([cup["status"] for cup in run.snapshots[-1]],
-                         ["placed", "out of reach", "waiting", "waiting"])
+                         ["placed", "waiting", "waiting"])
         run.handover.left.home.assert_called_once_with()
         run.handover.right.home.assert_called_once_with()
         run.capture.assert_called_once()

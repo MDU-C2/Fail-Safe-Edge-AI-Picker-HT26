@@ -87,8 +87,8 @@ class CupInventoryTests(unittest.TestCase):
                 self.assertEqual(moves[1]["speed"], 100)
 
     def test_v4_source_xy_filter_does_not_add_corrected_flange_limits(self):
-        for x, y, offset in [(350, 100, (-171, 0, 0)), (800, 100, (1, 0, 0)),
-                             (500, -230, (0, -171, 0)), (500, 420, (0, 81, 0))]:
+        for x, y, offset in [(350, 100, (-171, 0, 0)), (710, 100, (1, 0, 0)),
+                             (500, -150, (0, -171, 0)), (500, 345, (0, 81, 0))]:
             with self.subTest(x=x, y=y, offset=offset):
                 moves = hover_moves({"x": x, "y": y, "z": 50}, tag_offset=offset)
                 self.assertEqual((moves[1]["x"], moves[1]["y"]), (x + offset[0], y + offset[1]))
@@ -96,12 +96,12 @@ class CupInventoryTests(unittest.TestCase):
                 self.assertTrue(selected_cup(result, "scan", 1)["selectable"])
 
     def test_gateway_boundary_is_inclusive_but_original_scene_bounds_still_apply(self):
-        for x, y, offset in [(350, -230, (-170, -170, 0)), (800, 420, (0, 80, 0))]:
+        for x, y, offset in [(350, -150, (-170, -170, 0)), (710, 345, (0, 80, 0))]:
             with self.subTest(x=x, y=y):
                 self.assertEqual(len(hover_moves({"x": x, "y": y, "z": 50}, tag_offset=offset)), 2)
-        for x, y in [(349, 100), (801, 100), (500, -231), (500, 421)]:
+        for x, y in [(349, 100), (711, 100), (500, -151), (500, 346)]:
             with self.subTest(x=x, y=y):
-                with self.assertRaisesRegex(SelectionError, "configured XY"):
+                with self.assertRaisesRegex(SelectionError, "taped pick area"):
                     hover_moves({"x": x, "y": y, "z": 50})
 
     def test_hover_uses_v4_fixed_height_without_a_source_z_gate(self):
