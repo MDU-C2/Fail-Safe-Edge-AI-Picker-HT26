@@ -68,6 +68,17 @@ struct Settings {
     //
     double camera_ir_dot_intensity = 0.8;
 
+    //
+    // StereoDepth post-processing on the camera, on top of the
+    // ROBOTICS preset (whose values are the defaults): the temporal
+    // filter smooths depth over frames, the spatial filter smooths
+    // and fills small holes within a frame, and decimation (1..4)
+    // computes the filtered depth at 1/n of the stereo size.
+    //
+    bool camera_temporal_filter = false;
+    bool camera_spatial_filter = true;
+    long long camera_depth_decimation = 2;
+
     double camera_max_frame_age_seconds = 5.0;
 
     //

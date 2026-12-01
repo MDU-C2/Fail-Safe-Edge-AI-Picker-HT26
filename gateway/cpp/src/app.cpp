@@ -31,6 +31,9 @@ std::unique_ptr<CameraProducer> create_camera_producer(
     config.height = static_cast<int>(settings.camera_rgb_height);
     config.undistort = settings.camera_undistort;
     config.ir_dot_intensity = settings.camera_ir_dot_intensity;
+    config.temporal_filter = settings.camera_temporal_filter;
+    config.spatial_filter = settings.camera_spatial_filter;
+    config.depth_decimation = static_cast<int>(settings.camera_depth_decimation);
 
     auto connector = create_depthai_connector(config);
 

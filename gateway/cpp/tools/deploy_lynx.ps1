@@ -51,6 +51,13 @@ param(
     # OAK-D Pro IR dot projector intensity, 0 (off) .. 1.
     [ValidateRange(0.0, 1.0)]
     [double]$IrDotIntensity = 0.8,
+    # StereoDepth post-processing on the camera (defaults: the ROBOTICS preset).
+    [ValidateSet("true", "false")]
+    [string]$TemporalFilter = "false",
+    [ValidateSet("true", "false")]
+    [string]$SpatialFilter = "true",
+    [ValidateRange(1, 4)]
+    [int]$DepthDecimation = 2,
     [int]$Port = 8000,
     [int]$ServePort = 8099,
     [switch]$Autostart,
@@ -177,6 +184,9 @@ $config = @(
     "environment GATEWAY_RWS_HEARTBEAT_TIMEOUT $HeartbeatTimeout",
     "environment GATEWAY_CAMERA_UNDISTORT $Undistort",
     "environment GATEWAY_CAMERA_IR_DOT_INTENSITY $($IrDotIntensity.ToString([cultureinfo]::InvariantCulture))",
+    "environment GATEWAY_CAMERA_TEMPORAL_FILTER $TemporalFilter",
+    "environment GATEWAY_CAMERA_SPATIAL_FILTER $SpatialFilter",
+    "environment GATEWAY_CAMERA_DEPTH_DECIMATION $DepthDecimation",
     # Empty (not "no environment", which may fail silently once it is
     # gone): an empty value makes the gateway use the clients file.
     "environment GATEWAY_AUTH_CLIENTS",

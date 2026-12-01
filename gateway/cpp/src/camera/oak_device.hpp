@@ -49,6 +49,13 @@ struct OakConfig {
     //
     double ir_dot_intensity = 0.8;
 
+    //
+    // StereoDepth post-processing (defaults: the ROBOTICS preset's).
+    //
+    bool temporal_filter = false;
+    bool spatial_filter = true;
+    int depth_decimation = 2;
+
     int stereo_width = 640;
     int stereo_height = 400;
 

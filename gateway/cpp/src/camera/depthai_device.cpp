@@ -265,6 +265,17 @@ private:
         stereo->setDefaultProfilePreset(dai::node::StereoDepth::PresetMode::ROBOTICS);
         stereo->setLeftRightCheck(true);
 
+        //
+        // Post-processing on the camera, over the preset's values
+        // (temporal off, spatial on, decimation 2; the filter
+        // parameters stay the preset's).
+        //
+        auto& post = stereo->initialConfig->postProcessing;
+
+        post.temporalFilter.enable = config_.temporal_filter;
+        post.spatialFilter.enable = config_.spatial_filter;
+        post.decimationFilter.decimationFactor = static_cast<std::uint32_t>(config_.depth_decimation);
+
         left_output->link(stereo->left);
         right_output->link(stereo->right);
 

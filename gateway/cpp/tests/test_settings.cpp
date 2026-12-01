@@ -71,6 +71,31 @@ TEST(Settings, ParsesBooleans) {
     EXPECT_THROW(load_settings({{"GATEWAY_CAMERA_UNDISTORT", "maybe"}}, {}), SettingsError);
 }
 
+TEST(Settings, ParsesDepthFilters) {
+    const auto defaults = load_settings({}, {});
+
+    EXPECT_FALSE(defaults.camera_temporal_filter);
+    EXPECT_TRUE(defaults.camera_spatial_filter);
+    EXPECT_EQ(defaults.camera_depth_decimation, 2);
+
+    const auto set = load_settings(
+        {
+            {"GATEWAY_CAMERA_TEMPORAL_FILTER", "true"},
+            {"GATEWAY_CAMERA_SPATIAL_FILTER", "false"},
+            {"GATEWAY_CAMERA_DEPTH_DECIMATION", "1"},
+        },
+        {}
+    );
+
+    EXPECT_TRUE(set.camera_temporal_filter);
+    EXPECT_FALSE(set.camera_spatial_filter);
+    EXPECT_EQ(set.camera_depth_decimation, 1);
+
+    EXPECT_THROW(load_settings({{"GATEWAY_CAMERA_DEPTH_DECIMATION", "0"}}, {}), SettingsError);
+    EXPECT_THROW(load_settings({{"GATEWAY_CAMERA_DEPTH_DECIMATION", "5"}}, {}), SettingsError);
+    EXPECT_THROW(load_settings({{"GATEWAY_CAMERA_DEPTH_DECIMATION", "two"}}, {}), SettingsError);
+}
+
 TEST(Settings, ParsesFractions) {
     EXPECT_DOUBLE_EQ(load_settings({}, {}).camera_ir_dot_intensity, 0.8);
     EXPECT_DOUBLE_EQ(load_settings({{"GATEWAY_CAMERA_IR_DOT_INTENSITY", "0"}}, {}).camera_ir_dot_intensity, 0.0);

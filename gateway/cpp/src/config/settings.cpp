@@ -165,6 +165,27 @@ public:
         target = *parsed;
     }
 
+    void integer_in(
+        const char* name,
+        long long& target,
+        long long minimum,
+        long long maximum
+    ) {
+        const auto value = lookup(name);
+
+        if (!value) {
+            return;
+        }
+
+        const auto parsed = parse_integer(*value);
+
+        if (!parsed || *parsed < minimum || *parsed > maximum) {
+            fail(name, *value, format("must be an integer from %lld to %lld", minimum, maximum));
+        }
+
+        target = *parsed;
+    }
+
     //
     // tuple[float, float, float]: pydantic-settings parses complex
     // types as JSON, e.g. [180,-400,50].
@@ -260,6 +281,9 @@ Settings load_settings(
     load.integer("camera_rgb_height", settings.camera_rgb_height);
     load.boolean("camera_undistort", settings.camera_undistort);
     load.fraction("camera_ir_dot_intensity", settings.camera_ir_dot_intensity);
+    load.boolean("camera_temporal_filter", settings.camera_temporal_filter);
+    load.boolean("camera_spatial_filter", settings.camera_spatial_filter);
+    load.integer_in("camera_depth_decimation", settings.camera_depth_decimation, 1, 4);
     load.number("camera_max_frame_age_seconds", settings.camera_max_frame_age_seconds);
 
     load.choice("robot_provider", settings.robot_provider, {"mock", "tcp"});
