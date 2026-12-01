@@ -1148,12 +1148,10 @@
     const liveReset = state?.mode === "live" && !state?.read_only;
     const resetAvailable = liveReset && state.reset_home_available === true;
     const resetReady = resetAvailable && idle() && !state.stop_in_flight;
-    hide("reset-panel", !liveReset);
+    hide("reset-button", !liveReset);
     hide("reset-unavailable", resetAvailable);
     text("reset-unavailable", "This picker does not provide Reset & home. Use Unblock only for a failed batch.");
-    if (!resetReady) dom["reset-ack"].checked = false;
-    dom["reset-ack"].disabled = !resetReady;
-    dom["reset-button"].disabled = !resetReady || !dom["reset-ack"].checked;
+    dom["reset-button"].disabled = !resetReady;
     const recoveryError = needsRecovery() ? asMessage(transientError || state?.error) : "";
     text("recovery-error", recoveryError ? `Recovery is still blocked: ${recoveryError}` : "");
     hide("recovery-error", !recoveryError);
@@ -1260,7 +1258,7 @@
     } : null;
     // Poll timestamps and labels are not inspection evidence. A changed
     // queue, control owner, or availability always requires a fresh check.
-    if (JSON.stringify(gatewayRecovery) !== before) dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+    if (JSON.stringify(gatewayRecovery) !== before) dom["recovery-ack"].checked = false;
     if (state) render();
   }
 
@@ -1308,13 +1306,13 @@
         speedDirty = false;
         deviceSpeedDirty = false;
         phaseSpeedDirty = false;
-        dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+        dom["recovery-ack"].checked = false;
         dom["robot-control-ack"].checked = false;
         transientError = expectedDeviceTransition ? "" : incoming.instance_id !== state.instance_id
           ? "The controller restarted. Review its current state and scan again before selecting a cup."
           : "The active device changed. Scan again before selecting a cup.";
       }
-      if (recoveryContext(state) !== recoveryContext(incoming)) dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+      if (recoveryContext(state) !== recoveryContext(incoming)) dom["recovery-ack"].checked = false;
       if (state?.robot_controls?.proposal?.token !== incoming.robot_controls?.proposal?.token) {
         dom["robot-control-ack"].checked = false;
         if (incoming.robot_controls?.proposal) dom["robot-controls-panel"].open = true;
@@ -1334,7 +1332,7 @@
       if (number < appliedPoll) return;
       appliedPoll = number;
       connected = false;
-      dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+      dom["recovery-ack"].checked = false;
       if (releaseReview) cancelReleaseReview("Connection lost. Review the current placement locations after reconnecting.");
       if (!state) transientError = "Could not reach the local controller. Keep the web app process running and this page will reconnect.";
       render();
@@ -1344,7 +1342,7 @@
     }
   }
 
-  async function post(path, payload = {}) {
+  async function post(path, payload = {}, resetConfirmed = false) {
     if (state?.read_only) return;
     // randomUUID is HTTPS-only in browsers. getRandomValues is also available
     // on an ordinary Wi-Fi HTTP origin, so request deduplication works there.
@@ -1362,7 +1360,7 @@
     if (needsRecovery() && ["/api/start", "/api/batch", "/api/select", "/api/confirm", "/api/command"].includes(path)) return;
     if (path === "/api/recovery" && (state?.stop_in_flight || !needsRecovery() || !dom["recovery-ack"].checked || payload.acknowledged !== true)) return;
     if (path === "/api/reset_home" && (state?.mode !== "live" || state.reset_home_available !== true
-        || state.stop_in_flight || !dom["reset-ack"].checked || payload.acknowledged !== true)) return;
+        || state.stop_in_flight || !resetConfirmed || payload.acknowledged !== true)) return;
     if (!permitted || !state?.csrf_token || !robotRequestSupported(path, payload)) return;
     const deviceEpoch = state.device_epoch;
     const ownerContext = state.devices ? { _device_id: state.devices.active_id, _device_epoch: deviceEpoch } : {};
@@ -1382,12 +1380,12 @@
       window.dispatchEvent?.(new CustomEvent("assistant-local-stop"));
       proposalDeadline = 0;
       controlDeadline = 0;
-      dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+      dom["recovery-ack"].checked = false;
       dom["robot-control-ack"].checked = false;
     } else posting = true;
     // Each explicit recovery attempt consumes the inspection acknowledgement.
     // A rejection or unknown result must never silently retry the same approval.
-    if (path === "/api/reset_home" || path === "/api/recovery") dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
+    if (path === "/api/reset_home" || path === "/api/recovery") dom["recovery-ack"].checked = false;
     transientError = "";
     render();
     const controller = new AbortController();
@@ -1512,9 +1510,11 @@
   });
   dom["cancel-button"].addEventListener("click", () => { if (!dom["cancel-button"].disabled) post("/api/cancel"); });
   dom["recovery-ack"].addEventListener("change", renderControls);
-  dom["reset-ack"].addEventListener("change", renderControls);
   dom["reset-button"].addEventListener("click", () => {
-    if (!dom["reset-button"].disabled && dom["reset-ack"].checked) post("/api/reset_home", { acknowledged: true });
+    if (dom["reset-button"].disabled) return;
+    // Each reset requires a new confirmation; a no-motion inspection cannot authorize homing.
+    if (window.confirm("Reset & home: clears the failed queue and all pending actions, resets RAPID and moves BOTH ARMS HOME. Area clear and no cup held?"))
+      post("/api/reset_home", { acknowledged: true }, true);
   });
   dom["recovery-button"].addEventListener("click", () => {
     if (!dom["recovery-button"].disabled) post("/api/recovery", { acknowledged: true });
