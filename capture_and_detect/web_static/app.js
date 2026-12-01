@@ -853,7 +853,7 @@
       dom[id].disabled = !enabled || mode === camera;
     }
     const description = mode === true ? "Camera depth uses the cup-base height minus 30 mm, with a 40 mm minimum."
-      : mode === false ? "Fixed height: 70 mm for every cup." : "Pickup height is unavailable.";
+      : mode === false ? "Fixed height: 95 mm for every cup." : "Pickup height is unavailable.";
     text("pick-height-status", !supported ? "Update this device to change pickup height."
       : `${description} ${enabled ? "Choose before starting. Changing it cancels pending previews; applies until restart." : "Finish the batch and clear any Stop or recovery to change it."}`);
   }
@@ -1161,7 +1161,15 @@
     dom["recovery-ack"].disabled = !idle() || Boolean(state?.stop_in_flight);
     const liveReset = state?.mode === "live" && !state?.read_only;
     const resetAvailable = liveReset && state.reset_home_available === true;
-    const resetReady = resetAvailable && idle() && !state.stop_in_flight;
+    // Also after Stop while an operation is still stuck "busy" (the server runs it on the stop worker).
+    const stuckAfterStop = connected && Boolean(state?.ready) && Boolean(state?.busy) && Boolean(state?.stop_requested)
+      && !state?.stop_in_flight && !posting && !stopPosting;
+    const resetReady = resetAvailable && (idle() || stuckAfterStop) && !state.stop_in_flight;
+    dom["reset-button"].title = !resetAvailable ? "Reset & home is not available in this picker."
+      : !connected || !state?.ready ? "Not connected to the controller yet."
+      : state.stop_in_flight ? "Stop is still being confirmed. Wait a moment."
+      : state?.busy && !state?.stop_requested ? "Busy: press Stop robot first, then Reset & home."
+      : "Clear the failed queue, reset RAPID, both arms home, grippers closed, clear all pending actions. Arms move! Needs AUTO.";
     hide("reset-button", !liveReset);
     hide("reset-unavailable", !liveReset || resetAvailable);
     text("reset-unavailable", "This picker does not provide Reset & home. Use Unblock only for a failed batch.");
@@ -1377,7 +1385,7 @@
     }
     const stopping = path === "/api/stop";
     const adminMutation = ["/api/pick-height", "/api/speed", "/api/device_speeds", "/api/phase_speeds", "/api/control_preview", "/api/control_confirm", "/api/control_cancel", "/api/save_cup", "/api/pick_saved", "/api/forget_cup"].includes(path);
-    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : ["/api/recovery", "/api/robot_status", "/api/reset_home"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
+    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : path === "/api/reset_home" ? (idle() || (Boolean(state?.busy) && Boolean(state?.stop_requested) && !state?.stop_in_flight)) : ["/api/recovery", "/api/robot_status"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
     if (needsRecovery() && ["/api/start", "/api/batch", "/api/select", "/api/confirm", "/api/command"].includes(path)) return;
     if (path === "/api/recovery" && (state?.stop_in_flight || !needsRecovery() || !dom["recovery-ack"].checked || payload.acknowledged !== true)) return;
     if (path === "/api/reset_home" && (state?.mode !== "live" || state.reset_home_available !== true

@@ -760,9 +760,8 @@ class WebControllerTests(unittest.TestCase):
         self.assertFalse(self.controller.state()["reset_home_available"])
         self.fixture.session.reset_home = lambda: calls.append(1) or "RAPID reset, both arms home."
         with mock.patch.object(self.fixture.session, "failover", object(), create=True):
-            self.assertFalse(self.controller.state()["reset_home_available"])
-            with self.assertRaisesRegex(WebError, "unavailable"):
-                self.controller.submit("reset_home", {"request_id": uuid.uuid4().hex, "acknowledged": True})
+            # 2026-12-01: also available in failover mode (uses the saved admin token)
+            self.assertTrue(self.controller.state()["reset_home_available"])
         self.assertEqual(calls, [])
         self.assertTrue(self.controller.state()["reset_home_available"])
         self.fixture.session.motion_uncertain = True

@@ -15,7 +15,7 @@ from tray import load_tray
 # the deployed robot controller must still validate reachability and motion.
 # Pick area = inside the black tape (measured from a camera scan on 2026-11-30: tape lines at
 # Y -155 and +352, far line at X ~715; the near side is open). Cups outside are blocked.
-X_MIN, X_MAX = 350, 710
+X_MIN, X_MAX = 300, 710    # X_MIN 350 -> 300 (2026-12-01): tray near wall at X ~268, whole tray floor pickable
 Y_MIN, Y_MAX = -150, 345
 TRAVEL_Z = 250
 GRIPPER_TCP_Z = 150  # UI flange-to-TCP Z compensation; terminal workflows keep their own value.
