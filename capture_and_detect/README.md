@@ -106,8 +106,8 @@ or checks to the V4 terminal capture workflow.**
 
 The **Pick cups → Pickup height** control chooses the policy before a single pick
 or batch preview. **Fixed height** is the UI default: the pickup TCP is 70 mm.
-**Camera depth** uses the same calculation as the terminal workflow:
-`max(40, round(cup_base_z + 20, 1))` mm. The existing flange/gripper conversion is
+**Camera depth** sets the pickup TCP to
+`max(40, round(cup_base_z - 30, 1))` mm. The existing flange/gripper conversion is
 applied once. The mode only changes the pickup descent; handover, parking,
 placement and travel retain their existing plans.
 
@@ -230,7 +230,7 @@ evidence remains from the manual scan and grid occupancy is not reassessed.
 
 Dual-arm and left-only travel TCP heights are **250 mm**.
 Requested gripper opening remains **diameter + 70 mm**. `--camera-z` is disabled by default; when enabled it uses
-`max(40, round(cup_base_z + 20, 1))` mm TCP for picking and replacing. Otherwise
+`max(40, round(cup_base_z - 30, 1))` mm TCP for picking and replacing. Otherwise
 pick TCP height is 70 mm. No movement occurs merely by launching the UI.
 
 The MacBook dashboard uses GPT-6 Astra, configured in **Settings**;
@@ -1001,7 +1001,7 @@ The detected base Z is checked. Without `--camera-z`, heights are fixed:
 | Above selected cup, hover / left-only | 250 mm | 400 mm |
 | Pick selected cup | 70 mm | 220 mm |
 
-With `--camera-z`, the pick TCP is `max(40, round(cup_base_z + 20, 1))`.
+With `--camera-z`, the pick TCP is `max(40, round(cup_base_z - 30, 1))`.
 The UI adds 150 mm of vertical flange-to-TCP compensation, configured by
 `GRIPPER_TCP_Z` in `cup_inventory.py`. The separate `capture_and_detect*.py`
 terminal workflows retain their own 159 mm compensation. `tag_offset[2]` is not

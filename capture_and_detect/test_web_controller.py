@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import uuid
 from unittest.mock import Mock
 
@@ -300,7 +301,7 @@ class WebControllerTests(unittest.TestCase):
                 state = self.wait_idle(controller)
                 self.assertIsNone(state["error"])
                 self.assertIs(state["proposal"]["camera_z"], True)
-                self.assertIn("base plus 20 mm", state["proposal"]["description"])
+                self.assertIn("base minus 30 mm", state["proposal"]["description"])
                 self.assertIn("40 mm minimum", state["proposal"]["description"])
                 self.assertEqual(fixture.robot.jobs, [])
             finally:
@@ -712,6 +713,49 @@ class WebControllerTests(unittest.TestCase):
         self.assertFalse(state["scan_usable"])
         self.assertEqual(self.fixture.robot.jobs, [])
         self.assertIn("No robot movement", state["message"])
+
+    def test_reset_home_sends_nothing_outside_live_mode(self):
+        calls = []
+        self.fixture.session.reset_home = lambda: calls.append(1) or "reset"
+        self.assertFalse(self.controller.state()["reset_home_available"])
+        state = self.submit("reset_home", acknowledged=True)
+        self.assertEqual(calls, [])
+        self.assertIn("sent nothing", state["message"])
+        with self.assertRaises(WebError):
+            self.controller.submit("reset_home", {"request_id": uuid.uuid4().hex, "acknowledged": False})
+
+    def test_reset_home_in_live_mode_runs_the_reset_and_unblocks_a_stuck_app(self):
+        self.controller.close()
+        self.fixture.robot.dry_run = False
+        self.controller = WebController(self.fixture.factory, mode="live")
+        self.addCleanup(self.controller.close)
+        self.controller.start()
+        self.wait_idle()
+        self.propose()
+        self.assertIsNotNone(self.controller.state()["proposal"])
+        self.fixture.session.batch_progress = {"state": "failed", "cup_ids": [1], "current_cup_id": 1}
+        calls = []
+        self.assertFalse(self.controller.state()["reset_home_available"])
+        self.fixture.session.reset_home = lambda: calls.append(1) or "RAPID reset, both arms home."
+        with mock.patch.object(self.fixture.session, "failover", object(), create=True):
+            self.assertFalse(self.controller.state()["reset_home_available"])
+            with self.assertRaisesRegex(WebError, "unavailable"):
+                self.controller.submit("reset_home", {"request_id": uuid.uuid4().hex, "acknowledged": True})
+        self.assertEqual(calls, [])
+        self.assertTrue(self.controller.state()["reset_home_available"])
+        self.fixture.session.motion_uncertain = True
+        self.controller.publish_session()
+        self.assertTrue(self.controller.state()["recovery_required"])
+        state = self.submit("reset_home", acknowledged=True)
+        self.assertEqual(calls, [1])
+        self.assertIsNone(state["error"])
+        self.assertFalse(state["recovery_required"])
+        self.assertFalse(state["scan_usable"])
+        self.assertIn("Scan again", state["message"])
+        self.assertIsNone(state["proposal"])
+        self.assertIsNone(state["batch"])
+        self.assertFalse(state["stop_requested"])
+        self.assertEqual(self.fixture.robot.jobs, [])
 
     def test_reserved_commands_cannot_home_recover_or_bypass_confirmation(self):
         self.scan()

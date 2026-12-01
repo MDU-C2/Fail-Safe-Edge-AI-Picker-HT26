@@ -450,6 +450,10 @@ def hardware_factory(args):
                      between_cup_check=between_cup_check, right_park_pose=right_park_pose,
                      between_cup_grid_check=between_cup_check,
                      continuous_batch=None)
+        if getattr(args, "live", False) and not failover:
+            # Reset & home button (robot_reset.py): queue clear + gatewayctl reset-home. Moves both arms.
+            from robot_reset import reset_and_home
+            session.reset_home = lambda: reset_and_home(api, headers)
         if failover:
             from device_service import read_gateway_token
             from failover_coordinator import CoordinatorClient
@@ -516,7 +520,7 @@ def main(argv=None):
     parser.add_argument("--depth-frames", type=int, choices=range(1, 10), default=5,
                         help="Fresh depth samples per observation (default 5); grid checks retain raw aligned depth")
     parser.add_argument("--camera-z", action="store_true",
-                        help="Pick at measured cup-base Z + 20 mm, with a 40 mm minimum TCP height")
+                        help="Pick at measured cup-base Z minus 30 mm, with a 40 mm minimum TCP height")
     parser.add_argument("--speed", type=float, default=None,
                         help=f"Override motion speed, including home (1..1500 mm/s). Without this option: "
                              f"normal {DEFAULT_SPEED}, automatic home {HOME_SPEED}; cup flips are capped at 100")

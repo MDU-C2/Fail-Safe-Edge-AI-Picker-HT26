@@ -85,7 +85,7 @@ from ultralytics import YOLO
 
 import depth_average                               # depth of several frames, mask edge left out
 from calibration_depth import corrected_depth, depth_parameters
-from handover_plan import handover_jobs
+from handover_plan import CAMERA_Z_OFFSET as HANDOVER_CAMERA_Z_OFFSET, handover_jobs, pick_tcp_z
 
 # ================================================================
 # Settings
@@ -478,7 +478,7 @@ class Handover:
                     gripper_tcp_z=GRIPPER_TCP_Z,
                     phase_speeds={"pick_lift": PICK_SPEED, "handover": None,
                                   "flip": FLIP_SPEED, "placement": None})
-                cup["pick_z"] = self.pick_z(cup)
+                cup["pick_z"] = pick_tcp_z(cup, camera_z=USE_CAMERA_Z)
             except Exception as error:
                 log(f"  STOP: {error}")
                 self.abort.set()
@@ -1056,7 +1056,8 @@ def main():
     parser.add_argument("--left-only", action="store_true",
                         help="only the left arm: pick the cup, lift it and put it back (no hand-over)")
     parser.add_argument("--camera-z", action="store_true",
-                        help=f"TEST: grip height from each cup's camera z + {CAMERA_Z_OFFSET} instead of PICK_Z {PICK_Z}")
+                        help=f"use measured cup base height (dual-arm {HANDOVER_CAMERA_Z_OFFSET:+g} mm, "
+                             f"left-only {CAMERA_Z_OFFSET:+g} mm) instead of fixed {PICK_Z} mm")
     parser.add_argument("--depth-frames", type=int, default=DEPTH_FRAMES,
                         help=f"camera frames whose depth is averaged (default {DEPTH_FRAMES}, 1 = off)")
     parser.add_argument("--standby", action="store_true",            # NEW
@@ -1069,7 +1070,8 @@ def main():
     USE_CAMERA_Z = args.camera_z
     DEPTH_FRAMES = max(1, args.depth_frames)
     if USE_CAMERA_Z:
-        log(f"--camera-z: grip height = cup camera z + {CAMERA_Z_OFFSET}, not below {CAMERA_Z_FLOOR}")
+        offset = CAMERA_Z_OFFSET if args.left_only else HANDOVER_CAMERA_Z_OFFSET
+        log(f"--camera-z: grip height = cup camera z {offset:+g} mm, not below {CAMERA_Z_FLOOR}")
 
     gateway = Gateway(args.gateway, load_token())
     store = CaptureStore(args.output)

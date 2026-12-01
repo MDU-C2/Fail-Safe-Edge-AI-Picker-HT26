@@ -12,6 +12,7 @@ from unittest.mock import Mock
 import requests
 
 import pick_order
+from handover_plan import pick_tcp_z
 
 
 SOURCE = Path(__file__).with_name("capture_and_detect_que.py")
@@ -60,7 +61,7 @@ def load_terminal():
                                       perf_counter=lambda: clock.now, sleep=Mock()),
         "depth_average": types.SimpleNamespace(capture_averaged=Mock()),
         "log": Mock(), "print_objects": Mock(), "find_cups": Mock(),
-        "load_places": Mock(), "save_places": Mock(), "handover_jobs": Mock(),
+        "load_places": Mock(), "save_places": Mock(), "handover_jobs": Mock(), "pick_tcp_z": pick_tcp_z,
         "next_cup": pick_order.next_cup, "count_neighbours": pick_order.count_neighbours,
     }
     wanted = {"Gateway", "RobotError", "Picker", "Handover", "plan_to_queue_steps"}

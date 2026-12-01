@@ -16,7 +16,7 @@ from placing_grid import validate_place
 # to tool0 (the flange), so calibration offsets must not be added to them.
 CUP_Z_MIN, CUP_Z_MAX = -30, 150
 PICK_Z = 70
-CAMERA_Z_OFFSET = 20
+CAMERA_Z_OFFSET = -30
 CAMERA_Z_FLOOR = 40
 LEFT_LIFT = 35
 LEFT_TOP = 690
@@ -284,7 +284,7 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
     placement remain UI inputs. Only cup approach/descent/lift use detected yaw;
     the fixed handover keeps its tuned pose. Calibration XY is applied once.
     Dual-arm travel uses SMOOTH_TRAVEL_Z; picking uses 70 mm or, with camera
-    height, max(40, cup base Z + 20), plus gripper_tcp_z (UI default: 150 mm).
+    height, max(40, cup base Z - 30), plus gripper_tcp_z (UI default: 150 mm).
     Terminal callers pass their own gripper compensation. Left-only motion
     keeps its existing travel height. Placement is already a flange target.
 
