@@ -336,6 +336,82 @@ class CanonicalRuntimeTests(unittest.TestCase):
         self.assertTrue(options.execution_lock_held)
         self.assertEqual(options.verification_frames, 1)
 
+    def test_local_config_accepts_absent_reference_in_default_and_explicit_runtime(self):
+        model = self.root / "fake-model.pt"
+        model.write_bytes(b"offline fixture")
+        self.paths["table_reference"].unlink()
+        (self.metadata / "captures").mkdir()
+        (self.metadata / "placing-grid.json").write_bytes(self.paths["placing_grid"].read_bytes())
+        (self.metadata / "calibration.json").write_bytes(self.paths["calibration"].read_bytes())
+        for mode in ("default", "derived", "explicit"):
+            with self.subTest(mode=mode):
+                value = {"backend": "local", "state_dir": str(self.metadata), "model": str(model),
+                         "gateway": "http://127.0.0.1:59999", "robot_id": "offline-robot"}
+                if mode != "default":
+                    value["runtime_paths"] = {key: str(path) for key, path in self.paths.items()
+                                              if mode == "explicit" or key != "table_reference"}
+                factory = FakeFactory()
+                with patch("local_device.python_factory", return_value=factory):
+                    local = LocalDeviceClient.from_config(value, self.root, mode="dry_run")
+                try:
+                    self.assertIsNone(local.agent.store.identity()["table_reference"])
+                    self.assertEqual(factory.calls, 0)
+                    self.assertFalse((self.metadata / "device-owner.json").exists())
+                finally:
+                    local.close()
+
+    def test_local_config_camera_default_preserves_explicit_fixed_height(self):
+        model = self.root / "fake-model.pt"
+        model.write_bytes(b"offline fixture")
+        for choice in (None, False, True):
+            with self.subTest(camera_z=choice):
+                value = {"backend": "local", "state_dir": str(self.metadata), "model": str(model),
+                         "gateway": "http://127.0.0.1:59999", "robot_id": "offline-robot",
+                         "runtime_paths": {key: str(path) for key, path in self.paths.items()}}
+                if choice is not None:
+                    value["camera_z"] = choice
+                with patch("local_device.python_factory", return_value=FakeFactory()) as mapped:
+                    local = LocalDeviceClient.from_config(value, self.root, mode="dry_run")
+                try:
+                    self.assertIs(mapped.call_args.args[0].camera_z, choice is not False)
+                finally:
+                    local.close()
+
+    def test_local_config_rejects_non_file_and_unreadable_optional_reference(self):
+        model = self.root / "fake-model.pt"
+        model.write_bytes(b"offline fixture")
+        value = {"backend": "local", "state_dir": str(self.metadata), "model": str(model),
+                 "gateway": "http://127.0.0.1:59999", "robot_id": "offline-robot",
+                 "runtime_paths": {key: str(path) for key, path in self.paths.items()}}
+        reference = self.paths["table_reference"]
+        reference.unlink()
+        reference.mkdir()
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            LocalDeviceClient.from_config(value, self.root, mode="dry_run")
+        reference.rmdir()
+        reference.write_text('{"test_reference":true}')
+        original_read = Path.read_bytes
+        def unreadable(path):
+            if path == reference:
+                raise PermissionError("Offline unreadable reference")
+            return original_read(path)
+        with patch.object(Path, "read_bytes", unreadable), self.assertRaises(PermissionError):
+            LocalDeviceClient.from_config(value, self.root, mode="dry_run")
+
+    def test_optional_reference_does_not_allow_missing_required_state_or_wrong_pairing(self):
+        model = self.root / "fake-model.pt"
+        model.write_bytes(b"offline fixture")
+        value = {"backend": "local", "state_dir": str(self.metadata), "model": str(model),
+                 "gateway": "http://127.0.0.1:59999", "robot_id": "offline-robot",
+                 "runtime_paths": {key: str(path) for key, path in self.paths.items()}}
+        self.paths["table_reference"].unlink()
+        for key in ("placing_grid", "calibration", "output", "table_reference"):
+            with self.subTest(key=key):
+                invalid = copy.deepcopy(value)
+                invalid["runtime_paths"][key] = str(self.root / "missing")
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    LocalDeviceClient.from_config(invalid, self.root, mode="dry_run")
+
 
 if __name__ == "__main__":
     unittest.main()

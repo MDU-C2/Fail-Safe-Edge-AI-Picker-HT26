@@ -14,8 +14,8 @@ Depths are matching uint16 little-endian images in chronological order. One dept
 omits temporal metadata; two or more record all available per-frame mask medians. stdout must be an object-array JSON.
 
 The authoritative reference reconstructs full-frame masks and calls the current
-Detector.describe and mark_cup_bases. Erosion must distinguish an actual image
-border from the edge of an object ROI. These fixtures check that contract; they
+Detector.describe and mark_cup_bases. Depth samples come from the central half of the tight mask bounds, including
+for tiny masks, without falling back to edges when the core has no evidence. These fixtures check that contract; they
 do not establish whether an earlier production path violated it.
 
 Optional --replay-config/--replay-response/--replay-depth adds one cached LNXR
@@ -182,14 +182,24 @@ def synthetic_fixtures():
     handle = rectangle(shape, 10, 10, 12, 12)
     even = depth.copy()
     even[10:12, 11] = 802
-    yield single("handle_thin_erosion_fallback_even_median", mask=handle, image=even,
-                 label="CUP HANDLE", checks=((0, "z_mm", 801.0),))
+    yield single("handle_tiny_central_depth", mask=handle, image=even,
+                 label="CUP HANDLE", checks=((0, "z_mm", 800.0),))
     yield single("cup_no_valid_eroded_depth", image=np.zeros(shape, np.uint16), label="CUP",
                  checks=((0, "z_mm", None),))
     jagged = rectangle(shape, 11, 9, 16, 14)
     jagged[10:13, 12:15] = False
     jagged[9, 11] = False
     yield single("packed_mask_holes_and_padding_bits", mask=jagged, label="CUP HANDLE")
+    for label in ("CUP", "CUP BASE", "CUP HANDLE"):
+        core_hole = rectangle(shape, 10, 10, 30, 30)
+        core_hole[15:25, 15:25] = False
+        yield single("empty_central_mask_" + label.replace(" ", "_").lower(),
+                     mask=core_hole, label=label, checks=((0, "z_mm", None),))
+        missing_core = depth.copy()
+        missing_core[15:25, 15:25] = 0
+        yield single("invalid_central_depth_" + label.replace(" ", "_").lower(),
+                     mask=rectangle(shape, 10, 10, 30, 30), image=missing_core,
+                     label=label, checks=((0, "z_mm", None),))
     rounding = configuration(shape)
     rounding["calibration"].update(scale=1.025, R=[[0, -1, 0], [1, 0, 0], [0, 0, -1]],
                                     t=[2.675, -1.15, 850.05])

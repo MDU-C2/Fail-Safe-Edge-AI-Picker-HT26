@@ -539,6 +539,28 @@ class WebControllerTests(unittest.TestCase):
         self.assertNotEqual(fresh["inventory"]["cups"][0]["status"], "corrupted")
         self.assertTrue(fresh["events"])
 
+    def test_snapshot_exposes_diameter_neighbours_and_actual_pregrip_opening(self):
+        self.scan()
+        cup = self.fixture.session.inventory["cups"][0]
+        for aperture, position, opening in ((105.2, 15.1, 105.2), (170, 25.0, 125.0),
+                                             (50, 0.0, 75.0), (None, 25.0, 125.0)):
+            with self.subTest(aperture=aperture):
+                cup.update(diameter=65.2, aperture=aperture, neighbour_count=2,
+                           grip_clearance=12.3, grip_safe=True)
+                self.controller.publish_session()
+                visible = self.controller.state()["inventory"]["cups"][0]
+                self.assertEqual(visible["diameter"], 65.2)
+                self.assertEqual(visible["neighbour_count"], 2)
+                self.assertEqual(visible["grip_clearance"], 12.3)
+                self.assertEqual(visible["gripper_position_mm"], position)
+                self.assertEqual(visible["gripper_opening_mm"], opening)
+        cup.update(grip_safe=False, blocked_reason=None)
+        self.controller.publish_session()
+        visible = self.controller.state()["inventory"]["cups"][0]
+        self.assertFalse(visible["pick_available"])
+        self.assertIn("safe gripper", visible["blocked_reason"])
+        self.assertEqual(self.fixture.robot.jobs, [])
+
     def test_dynamic_batch_publishes_updated_totals_even_without_historical_cup_rows(self):
         capture = self.scan()
         session = self.fixture.session

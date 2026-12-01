@@ -58,6 +58,7 @@ class CupSession:
                 raise ValueError(f"{name} must be a positive finite number")
         self.capture = capture
         self.save = save
+        self.on_cup_progress = None  # Optional dashboard observer for a running queue.
         self.robot = robot
         self.calibration_id = calibration_id
         # Observation age remains a compatibility option. Source matching uses
@@ -296,13 +297,19 @@ class CupSession:
                       right_park_pose=self.right_park_pose)
         return {"cup_ids": [cup_id], "placement": placement}
 
+    def _batch_candidates(self):
+        """Use the same observed clearance and neighbour order for previews and takeover."""
+        candidates = [cup for cup in self.inventory["cups"] if cup.get("selectable")
+                      and cup.get("grip_safe") is not False and not cup.get("blocked_reason")
+                      and not pick_position_problem(cup, self.tag_offset)]
+        # Blocked sources remain obstacles even though they cannot be selected.
+        return sort_fewest_neighbours(candidates, self.inventory["cups"])
+
     def preview_batch(self, *, capture_id):
         self._check_selection(capture_id)
         if self.placing_grid is None and not self.left_only:
             raise SelectionError("No placement grid configured. Restart with --placing-grid.")
-        candidates = [cup for cup in self.inventory["cups"] if cup.get("selectable")
-                      and not cup.get("blocked_reason") and not pick_position_problem(cup, self.tag_offset)]
-        sort_fewest_neighbours(candidates, self.inventory["cups"])   # pick_order.py: fewest neighbours first
+        candidates = self._batch_candidates()
         if not candidates:
             raise SelectionError("No cups in this scan are available for picking.")
         if self.left_only:
@@ -626,9 +633,7 @@ class CupSession:
 
     def _refresh_batch(self, context):
         """Rebuild remaining work from current sources and observed clear slots."""
-        candidates = [cup for cup in self.inventory["cups"] if cup.get("selectable")
-                      and not cup.get("blocked_reason") and not pick_position_problem(cup, self.tag_offset)]
-        sort_fewest_neighbours(candidates, self.inventory["cups"])   # pick_order.py: fewest neighbours first
+        candidates = self._batch_candidates()
         self._check_stop()
         if self.between_cup_grid_check:
             # The new observation supersedes all old occupancy/reservations.
@@ -1047,6 +1052,9 @@ class CupSession:
             self._check_stop()
             queue_callbacks = ({"before_queue": before_queue, "after_queue": after_queue}
                                if getattr(self.robot, "supports_queue_callbacks", False) is True else {})
+            if self.on_cup_progress is not None and getattr(self.robot, "supports_queue_progress", False) is True:
+                queue_callbacks["on_progress"] = lambda names: self.on_cup_progress(
+                    capture_id, cup_id, execution, names)
             self.robot.execute_jobs(jobs, before_send=before_job, after_done=after_job, **queue_callbacks)
             self._check_stop()
             if (execution["pending_jobs"] or len(execution["completed_steps"]) != len(jobs)

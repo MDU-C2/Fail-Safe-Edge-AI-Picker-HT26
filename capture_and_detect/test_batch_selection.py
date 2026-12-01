@@ -357,7 +357,7 @@ class BatchSelectionTests(unittest.TestCase):
         self.session.execute_selection(action="goto", capture_id=capture_id, cup_id=1,
                                        placement=preview["placement"])
         self.assertEqual(len(seen), TRANSFER_JOB_COUNT)
-        self.assertEqual(seen[-1][0], "right_clear")
+        self.assertEqual([name for name, _ in seen[-2:]], ["right_clear", "right_open_after_clear"])
         self.assertTrue(all(places[0]["occupied"] and places[0]["reserved"] for _, places in seen))
         self.assertTrue(self.locations()[0]["occupied"])
         self.assertFalse(self.locations()[0].get("reserved", False))

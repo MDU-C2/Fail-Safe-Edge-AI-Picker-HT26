@@ -139,16 +139,17 @@ def test_python_factory_maps_standard_state_and_single_pass_policy_only_when_act
     assert factory.metadata()["per_cup_capture"] is True
 
 
-@pytest.mark.parametrize("host", ["Darwin", "Linux", "Windows"])
-def test_direct_ui_enables_workspace_check_only_on_mac_host(python_rig, monkeypatch, host):
+@pytest.mark.parametrize("between_cup_check", [None, False, True])
+def test_direct_ui_defaults_to_dynamic_picking_and_honors_explicit_choice(python_rig, between_cup_check):
     rig = python_rig
-    monkeypatch.setattr("web_app.platform.system", lambda: host)
     options = SimpleNamespace(gateway=rig.args.gateway, calibration=str(rig.root / "calibration.json"),
         output=str(rig.store.folder), placing_grid=str(rig.grid.path), grid_table_z=0.0,
         grid_cell_size=80.0, depth_frames=1, speed=None, max_result_age=15.0,
         match_mm=20.0, match_px=40.0)
+    if between_cup_check is not None:
+        options.between_cup_check = between_cup_check
     session, _ = hardware_factory(options)(rig.controller)
-    expected = host == "Darwin"
+    expected = between_cup_check is not False
     assert session.between_cup_check is expected
     assert session.between_cup_grid_check is expected
     assert session.motion_settings()["between_cup_check"] is expected
@@ -158,15 +159,16 @@ def test_direct_ui_enables_workspace_check_only_on_mac_host(python_rig, monkeypa
     assert not rig.camera.capture.called and not rig.detector.analyse.called
 
 
-@pytest.mark.parametrize("host", ["Darwin", "Linux", "Windows"])
 @pytest.mark.parametrize("device", ["mac", "pi"])
-def test_managed_device_policy_overrides_host_and_matches_metadata(python_rig, monkeypatch, host, device):
+@pytest.mark.parametrize("choice", [None, False, True])
+def test_managed_device_explicit_policy_matches_metadata(python_rig, device, choice):
     rig = python_rig
-    monkeypatch.setattr("web_app.platform.system", lambda: host)
     rig.args.device_id = device
+    if choice is not None:
+        rig.args.between_cup_check = choice
     factory = python_factory(rig.args)
     session, _ = factory(rig.controller)
-    expected = device == "mac"
+    expected = choice is not False
     workflow = "workspace_between_cups" if expected else "v4_snapshot"
     assert session.between_cup_check is expected
     assert session.between_cup_grid_check is expected
@@ -328,3 +330,36 @@ def test_python_capture_rejects_ambiguous_observation_count(python_rig, invalid)
         picker.CaptureService(rig.camera, rig.detector, rig.store, "offline.pt",
                               placing_grid=rig.grid, scan_observations=invalid)
     assert not rig.camera.capture.called and not rig.detector.analyse.called
+
+
+@pytest.mark.parametrize("flags,expected", [([], True), (["--camera-z"], True), (["--fixed-z"], False)])
+def test_ui_cli_camera_height_default_and_explicit_fixed_override(tmp_path, monkeypatch, flags, expected):
+    import web_app
+    class Parsed(Exception):
+        pass
+    def parsed(args):
+        assert args.camera_z is expected
+        raise Parsed()
+    monkeypatch.setattr(web_app, "hardware_factory", parsed)
+    with pytest.raises(Parsed):
+        web_app.main(["--gateway", "http://offline.invalid", "--output", str(tmp_path), *flags])
+
+
+@pytest.mark.parametrize("camera_z", [False, True])
+def test_managed_python_preserves_configured_pick_height(python_rig, camera_z):
+    rig = python_rig
+    assert rig.args.camera_z is True
+    factory = python_factory(rig.args)
+    factory.configure_motion({"speed": 100, "camera_z": camera_z})
+    session, _ = factory(rig.controller)
+    assert session.camera_z is camera_z
+    assert session.between_cup_check is True
+    assert not rig.camera.capture.called and not rig.detector.analyse.called
+
+
+@pytest.mark.parametrize("flags,expected", [([], True), (["--camera-z"], True), (["--fixed-z"], False)])
+def test_device_cli_camera_height_default_and_override(tmp_path, flags, expected):
+    args = arguments(["--device-id", "pi", "--backend", "python", "--state-dir", str(tmp_path),
+        "--model", "/offline/model", "--token-file", "/offline/token", "--robot-id", "offline_robot_01", *flags])
+    assert args.camera_z is expected
+    assert args.between_cup_check is True

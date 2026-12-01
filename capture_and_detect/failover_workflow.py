@@ -25,6 +25,7 @@ from robot_client import GatewayControlUnavailable, GatewayReadUnavailable, Robo
 
 PRIORITIES = {"primary": 300, "secondary": 200, "tertiary": 100}
 ACTIVE = {"active", "finalizing", "watching"}
+HEARTBEAT_INTERVAL = 1.0
 
 
 def transient(error):
@@ -78,6 +79,9 @@ class FailoverRunner:
         self.run_id = None
         self._closed = threading.Event()
         self._monitor = None
+        self._heartbeat_lock = threading.Lock()
+        self._serve_heartbeat = None
+        self._serve_heartbeat_stop = None
         self._execution = threading.Lock()
         session.failover = self
         original_capture = session.capture
@@ -583,18 +587,18 @@ class FailoverRunner:
                         and run["settings"].get("identity") != self.settings()["identity"]):
                     # An out-of-date standby must neither take control nor
                     # cancel work on a correctly configured primary.
-                    self.coordinator.heartbeat(run_id, "configuration_mismatch")
+                    self._heartbeat(run_id, "configuration_mismatch")
                     self.output("Standby unavailable: calibration, grid or parking pose differs from the active batch.")
                     return jobs
                 self._apply_settings(run["settings"])
-                self.coordinator.heartbeat(run_id, "waiting")
+                self._heartbeat(run_id, "waiting")
                 if not self.robot.try_begin_standby(expected_client_id=self.role,
                                                    expected_priority=PRIORITIES[self.role]):
                     self._closed.wait(1)
                     continue
                 self.robot.bind_batch(self.coordinator, run_id, self.pending_path)
                 self.executing = True
-                self.coordinator.heartbeat(run_id, "active")
+                self._heartbeat(run_id, "active")
                 self.output("Control acquired; waiting for the accepted cup to finish.")
                 self.robot.wait_for_idle_queue()
                 self._reconcile()
@@ -720,25 +724,64 @@ class FailoverRunner:
             self._run(run_id)
         return {"message": "Shared batch finished or handed over; devices remain armed."}
 
+    def _heartbeat(self, run_id, status):
+        # Serialize status writes so an in-flight active refresh cannot arrive
+        # after the next synchronous waiting/armed update. HTTP requests use
+        # independent connections; this lock never guards robot execution.
+        with self._heartbeat_lock:
+            self.coordinator.heartbeat(run_id, status)
+
+    def _start_served_heartbeat(self, stop_event):
+        stopped = threading.Event()
+
+        def heartbeat():
+            while not stopped.is_set() and not self._closed.is_set():
+                try:
+                    with self._heartbeat_lock:
+                        if stopped.is_set() or self._closed.is_set() or (stop_event and stop_event.is_set()):
+                            return
+                        # The serve loop reports armed, and _run reports waiting
+                        # or configuration_mismatch. Only active work can block
+                        # those loops for a whole cup, capture or home sequence.
+                        if self.executing:
+                            self.coordinator.heartbeat(self.run_id, "active")
+                except Exception:
+                    pass  # Status failure never schedules, stops or retries work.
+                stopped.wait(HEARTBEAT_INTERVAL)
+
+        self._serve_heartbeat_stop = stopped
+        self._serve_heartbeat = threading.Thread(target=heartbeat, name="picker-served-heartbeat", daemon=True)
+        self._serve_heartbeat.start()
+
+    def _stop_served_heartbeat(self):
+        if self._serve_heartbeat_stop is not None:
+            self._serve_heartbeat_stop.set()
+        if self._serve_heartbeat is not None and self._serve_heartbeat is not threading.current_thread():
+            self._serve_heartbeat.join(timeout=4)
+
     def serve(self, stop_event=None):
-        while not self._closed.is_set() and not (stop_event and stop_event.is_set()):
-            try:
-                self.coordinator.heartbeat(self.run_id if self.executing else None, "armed")
-                run = self.coordinator.state().get("run")
-                if run and run["phase"] in ACTIVE:
-                    with self._execution, self.session._activity_lock:
-                        self._run(run["id"], stop_event=stop_event)
-                elif self.pending_path.exists():
-                    with self._execution, self.session._activity_lock:
-                        try:
-                            self._cleanup_inactive()
-                        finally:
-                            self._release()
-            except CoordinatorUnavailable:
-                pass
-            except Exception as error:
-                self.output("Failover waiting for inspection: " + str(error))
-            self._closed.wait(1)
+        self._start_served_heartbeat(stop_event)
+        try:
+            while not self._closed.is_set() and not (stop_event and stop_event.is_set()):
+                try:
+                    self._heartbeat(self.run_id if self.executing else None, "armed")
+                    run = self.coordinator.state().get("run")
+                    if run and run["phase"] in ACTIVE:
+                        with self._execution, self.session._activity_lock:
+                            self._run(run["id"], stop_event=stop_event)
+                    elif self.pending_path.exists():
+                        with self._execution, self.session._activity_lock:
+                            try:
+                                self._cleanup_inactive()
+                            finally:
+                                self._release()
+                except CoordinatorUnavailable:
+                    pass
+                except Exception as error:
+                    self.output("Failover waiting for inspection: " + str(error))
+                self._closed.wait(1)
+        finally:
+            self._stop_served_heartbeat()
 
     def start_monitor(self, resume_callback):
         """Primary status-only monitor schedules recovery on the UI worker."""
@@ -747,8 +790,8 @@ class FailoverRunner:
         def monitor():
             while not self._closed.is_set():
                 try:
-                    self.coordinator.heartbeat(self.run_id if self.executing else None,
-                                               "active" if self.executing else "armed")
+                    self._heartbeat(self.run_id if self.executing else None,
+                                    "active" if self.executing else "armed")
                     run = self.coordinator.state().get("run")
                     if run and run["phase"] in ACTIVE and not self._execution.locked():
                         resume_callback(run["id"])
@@ -886,7 +929,7 @@ class FailoverRunner:
         acquired = False
         try:
             def check_shared(*, refresh=False):
-                state = self.coordinator.state()
+                state = self.coordinator.inspection_state() if refresh else self.coordinator.state()
                 run, head = state.get("run"), state.get("head")
                 pending = self.robot._read_pending(self.pending_path)
                 if run and run["phase"] in ACTIVE:
@@ -1056,5 +1099,6 @@ class FailoverRunner:
     def close(self):
         self._closed.set()
         self.robot.cancel_wait()
+        self._stop_served_heartbeat()
         if self._monitor is not None:
             self._monitor.join(timeout=4)

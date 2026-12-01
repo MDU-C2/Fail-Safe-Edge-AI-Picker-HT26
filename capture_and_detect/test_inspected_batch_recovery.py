@@ -8,10 +8,11 @@ import pytest
 import requests
 
 from cup_inventory import SelectionError
-from failover_coordinator import CoordinatorConflict, CoordinatorUnavailable
+from failover_coordinator import CoordinatorClient, CoordinatorConflict, CoordinatorUnavailable
 from robot_client import RobotCommandError
 from test_between_cup_grid import CLEAR, observed_scene
 from test_failover_workflow import rig
+from test_failover_coordinator import Response
 from test_queued_robot_client import gateway
 
 
@@ -61,6 +62,39 @@ def test_button_retires_current_failure_preserves_history_and_requires_new_scan(
     rig.coordinator.start("new-batch", rig.runner.settings())
     assert rig.coordinator.state()["run"]["id"] == "new-batch"
     assert not rig.gateway.submissions
+
+
+@pytest.mark.parametrize("failures", [1, 3], ids=["temporary-loss", "outage-then-new-click"])
+def test_inspection_reconnects_only_the_initial_state_read(rig, monkeypatch, failures):
+    head = fail_cup(rig)
+    client = CoordinatorClient("http://lynx.invalid:8092", "private-test-token", "primary")
+    pending = rig.runner.pending_path.read_bytes()
+    journal = rig.session.recovery.path.read_bytes()
+    calls = []
+
+    def request(method, url, **options):
+        assert method == "GET" and url == client.url + "/v1/state"
+        calls.append(options["timeout"].total)
+        if len(calls) <= failures:
+            raise requests.ConnectionError("private-test-token") from ConnectionRefusedError()
+        return Response(rig.coordinator.state())
+
+    monkeypatch.setattr(requests, "request", request)
+    monkeypatch.setattr(rig.coordinator, "inspection_state", client.inspection_state)
+    if failures == 3:
+        with pytest.raises(CoordinatorUnavailable, match=r"lynx.invalid:8092.*refused") as failure:
+            rig.session.acknowledge_recovery()
+        assert "private-test-token" not in str(failure.value)
+        assert len(calls) == 3 and calls[0] > calls[1] > calls[2]
+        assert rig.session.recovery.path.read_bytes() == journal
+        assert rig.runner.pending_path.read_bytes() == pending
+        assert rig.coordinator.state()["head"] == head
+        assert rig.gateway.calls == [] and rig.session.motion_uncertain
+
+    result = rig.session.acknowledge_recovery()
+    assert "unblocked" in result["message"] and len(calls) == failures + 1
+    assert sum(method == "DELETE" for method, _, _ in rig.gateway.calls) == 1
+    assert not rig.gateway.submissions and not rig.session.recovery.required()
 
 
 @pytest.mark.parametrize("failure", ["before_commit", "lost_reply", "local_save"])

@@ -23,7 +23,7 @@ test("hiding and reopening a 3D tab leaves exactly one animation loop", () => {
   vm.runInContext(viewerSource, context);
   // Isolate the animation scheduler from graphics and HTTP; its real frame()
   // and setRunning() functions still own all RAF scheduling and cancellation.
-  vm.runInContext(`started = true; resize = () => {}; pollPose = () => {}; pollScene = () => {};
+  vm.runInContext(`started = true; resize = () => {}; pollPose = () => {};
     applyPose = () => {}; updateCups = () => {}; controls = { update() {} };
     renderer = { render: drawn };`, context);
   for (let cycle = 0; cycle < 10; cycle++) {
@@ -77,13 +77,25 @@ function fullscreenViewer({ native = false, rejectNative = false, fullscreenEnab
       document.dispatch("fullscreenchange");
     };
   }
-  const context = vm.createContext({ document,
+  const context = vm.createContext({ document, window: element(),
     ClockSync: class {}, PoseSource: class {}, Vector3: class {},
     MutationObserver: class { observe() {} },
   });
   vm.runInContext(viewerSource, context);
   return { context, document, ids, scenePanel, counts: () => ({ requested, exited }) };
 }
+
+test("the visible 3D view consumes the dashboard's accepted state snapshots", () => {
+  const { context } = fullscreenViewer();
+  const received = [];
+  context.receive = value => received.push(value);
+  vm.runInContext("acceptScene = receive; cupLayer = {}; running = true", context);
+  const snapshot = { inventory: { capture: "scan1" } };
+  context.window.dispatch("assistant-state", { detail: snapshot });
+  vm.runInContext("running = false", context);
+  context.window.dispatch("assistant-state", { detail: { inventory: null } });
+  assert.deepEqual(received, [snapshot]);
+});
 
 test("native full screen keeps the live badge and exits through its overlay", async () => {
   const page = fullscreenViewer({ native: true });
@@ -167,6 +179,82 @@ test("model loader mounts each arm's fingers and preserves hidden roots until te
   }
 });
 
+async function cupScene() {
+  const asset = name => pathToFileURL(path.join(__dirname, "web_static/3d", name)).href;
+  const three = await import(asset("three-bundle.min.js"));
+  const { cupHolder } = await import(asset("cup_holding.js"));
+  let time = 0;
+  const context = vm.createContext({ ...three, cupHolder, document: { getElementById: () => null },
+    PoseSource: class {}, ClockSync: class { ready = true; serverTime(seconds) { return seconds; } },
+    performance: { now: () => time * 1000 },
+  });
+  vm.runInContext(viewerSource, context);
+  const scene = vm.runInContext(`
+    cupLayer = new Group(); labelLayer = new Group();
+    arms.left = { mount: new Group(), gripCentre: 0.18 };
+    arms.right = { mount: new Group(), gripCentre: 0.16 };
+    labelSprite = () => new Sprite(new SpriteMaterial());
+    playbackDelay = 0.4;
+    ({ syncCups, updateCups, cups, arms, cupLayer })`, context);
+  return {
+    ...scene,
+    scan(motion, x = 200) {
+      scene.syncCups({ capture: "scan1", cups: [{ id: 1, robot_mm: { x, y: 120 }, motion }] }, [10, -5]);
+      return scene.cups.get(1);
+    },
+    frame(seconds) { time = seconds; scene.updateCups(); },
+  };
+}
+
+test("one cumulative snapshot transfers a cup on the arm playback clock and lands it in the reserved cell", async () => {
+  const scene = await cupScene();
+  const cup = scene.scan({
+    completed_steps: ["grip_cup", "right_grip", "left_release", "right_release"],
+    done_at: { grip_cup: 1, right_grip: 2, left_release: 2.2, right_release: 3 },
+    placement: { id: "P2", x: 420, y: -320, z: 180 },
+  });
+  scene.frame(1.1);
+  assert.equal(cup.group.parent, scene.cupLayer);
+  scene.frame(1.5);
+  assert.equal(cup.group.parent, scene.arms.left.mount);
+  scene.arms.left.mount.position.x = 0.3;
+  scene.frame(2.1);
+  assert.equal(cup.label.position.x, 0.3, "the held cup and label follow the moving arm");
+  scene.frame(2.7);
+  assert.equal(cup.group.parent, scene.arms.right.mount, "opening the left hand keeps the right grip");
+  scene.frame(3.5);
+  assert.equal(cup.group.parent, scene.cupLayer);
+  assert.deepEqual(cup.group.position.toArray(), [0.42, -0.32, 0.0475]);
+  assert.equal(cup.group.rotation.x, 0, "placed cups stand upright");
+});
+
+test("opening a completed pick late restores its cell even when the arms have already parked", async () => {
+  const scene = await cupScene();
+  const cup = scene.scan({ completed_steps: ["grip_cup", "right_grip", "right_release"],
+    placement: { x: 310, y: -220 } });
+  scene.frame(20);
+  assert.equal(cup.group.parent, scene.cupLayer);
+  assert.deepEqual(cup.group.position.toArray(), [0.31, -0.22, 0.0475]);
+});
+
+test("a refreshed scan moves a waiting cup; an interrupted grip stays attached until confirmed release", async () => {
+  const scene = await cupScene();
+  const cup = scene.scan(null);
+  scene.scan(null, 212);
+  scene.frame(1);
+  assert.equal(cup.group.position.x, 0.222);
+  const motion = { completed_steps: ["grip_cup"], state: "interrupted", placement: { x: 400, y: -300 } };
+  scene.scan(motion, 212);
+  scene.frame(2);
+  assert.equal(cup.group.parent, scene.arms.left.mount);
+  scene.frame(90);
+  assert.equal(cup.group.parent, scene.arms.left.mount);
+  scene.scan({ completed_steps: ["grip_cup", "replace_cup", "left_release"] }, 212);
+  scene.frame(91);
+  assert.equal(cup.group.parent, scene.cupLayer);
+  assert.deepEqual(cup.group.position.toArray(), [0.222, 0.115, 0.0475]);
+  assert.equal(cup.group.rotation.x, Math.PI, "the left-only replacement stays upside down");
+});
 
 test("the dashboard exposes one scene and unambiguous fullscreen controls", () => {
   const html = fs.readFileSync(path.join(__dirname, "web_static/index.html"), "utf8");

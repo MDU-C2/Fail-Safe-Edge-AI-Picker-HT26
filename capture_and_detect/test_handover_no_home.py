@@ -105,7 +105,7 @@ class NoHomePlanTests(unittest.TestCase):
                 self.assertEqual([job["name"] for job in jobs[-3:]],
                                  ["replace_cup", "left_release", "left_clear"])
                 self.assertEqual(jobs[-2]["body"]["action"], "open")
-                self.assertEqual(jobs[-1]["body"]["z"], 409)
+                self.assertEqual(jobs[-1]["body"]["z"], 400)  # 250 mm travel + 150 mm UI TCP.
 
     def test_non_boolean_policy_fails_before_returning_a_plan(self):
         for value in (None, 0, 1, "false", [], {}):

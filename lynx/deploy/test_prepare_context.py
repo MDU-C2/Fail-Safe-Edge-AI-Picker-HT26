@@ -51,7 +51,7 @@ class ContextTests(unittest.TestCase):
             "lynx/gateway-token": "private-token",
         }
         self.cli_control = {
-            "camera_client", "cup_commands", "cup_inventory", "handover_plan",
+            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order",
             "placing_grid", "recovery_journal", "robot_client", "robot_controls",
             "controller_status", "gateway_capabilities", "terminal_controller",
             "terminal_commands", "operator_commands", "language_commands", "local_llm",

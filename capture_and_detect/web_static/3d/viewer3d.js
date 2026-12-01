@@ -18,7 +18,6 @@ import { cupHolder } from "./cup_holding.js";
 // for the gateway. One shared, rate-limited reader talks to the gateway
 // (robot_telemetry.py), so polling this often costs the robot nothing.
 const POSE_INTERVAL_MS = 100;
-const SCENE_INTERVAL_MS = 2000;   // cups + placement grid
 const STALE_AFTER_S = 1.5;        // older readings are flagged on screen
 const MAX_GAP_S = 1.0;            // never interpolate across a longer gap
 const DELAY_LIMITS_S = [0.2, 1.2];// playback delay behind the newest reading
@@ -49,7 +48,7 @@ const gridToggle = document.getElementById("scene-show-grid");
 
 let started = false;
 let renderer, scene, camera, controls, model, cupLayer, labelLayer, gridLayer, tableZ = 0;
-let running = false, poseTimer = null, sceneTimer = null, lastFrame = 0;
+let running = false, poseTimer = null, lastFrame = 0;
 let animationFrame = null;
 let pollGeneration = 0;
 let poseSource = "connecting", poseError = null;
@@ -306,7 +305,7 @@ function clearLayer(layer) {
 
 const CUP_COLORS = { available: "#2f8f83", blocked: "#9aa19d", done: "#c9a04a" };
 let gridKey = "", cupCapture = null, cupsVisible = true;
-// id -> { group, material, label, holder, wanted, pending: [{ at, holder }] }
+// Cup IDs belong to one scan and survive between-cup workspace observations.
 const cups = new Map();
 const scratch = new Vector3();
 
@@ -361,40 +360,38 @@ function syncCups(inventory, tagOffset) {
     seen.add(cup.id);
     const done = ["placed", "replaced"].includes(cup.status);
     const color = done ? CUP_COLORS.done : cup.pick_available ? CUP_COLORS.available : CUP_COLORS.blocked;
-    const { holder, step } = cupHolder(cup.motion);
-    const doneAt = Number(cup.motion?.done_at?.[step]);   // dashboard clock, same as joint readings
     let entry = cups.get(cup.id);
     if (!entry) {
       const diameter = Number.isFinite(cup.diameter) ? cup.diameter / 1000 : CUP_DEFAULT_BASE_M;
       const { group, material } = makeMug(diameter, color);
-      // Where the plans grip it: scanned position plus the calibration offset.
-      group.position.set((cup.robot_mm.x + ox) / 1000, (cup.robot_mm.y + oy) / 1000, 0);
       group.rotation.set(Math.PI, 0, 0);  // mugs stand upside-down in the tray (CUP BASE seen from above)
       settleOnTable(group);
       cupLayer.add(group);
       const label = labelSprite(String(cup.id));
       labelLayer.add(label);
-      entry = { group, material, label, holder: "table", wanted: "table", pending: [] };
+      entry = { group, material, label, holder: "table" };
       group.visible = label.visible = cupsVisible;
       cups.set(cup.id, entry);
     }
     entry.material.color.set(color);
-    if (holder !== entry.wanted) {
-      entry.wanted = holder;
-      // Applied when the (delayed) arm playback reaches this moment, so the
-      // cup leaves the table when the drawn gripper is there, not before.
-      entry.pending.push({ at: Number.isFinite(doneAt) ? doneAt : -Infinity, holder });
+    entry.motion = cup.motion;
+    entry.wanted = cupHolder(cup.motion).holder;
+    entry.sourceX = (cup.robot_mm.x + ox) / 1000;
+    entry.sourceY = (cup.robot_mm.y + oy) / 1000;
+    if (entry.holder === "table") {
+      entry.group.position.x = entry.sourceX;
+      entry.group.position.y = entry.sourceY;
     }
   }
   for (const [id, entry] of cups) {
-    if (!seen.has(id) && entry.holder === "table" && !entry.pending.length) {
+    if (!seen.has(id) && entry.holder === "table" && entry.wanted === "table") {
       disposeCup(entry);
       cups.delete(id);
     }
   }
 }
 
-function moveCup(entry, holder) {
+function moveCup(entry, { holder, step }) {
   if (holder === "left" || holder === "right") {
     // Snap into the fingers, centred on the gripper axis. The left arm grips
     // the upturned cup's base from above (rim away from the gripper); the right
@@ -404,21 +401,32 @@ function moveCup(entry, holder) {
     arms[holder].mount.add(entry.group);
     entry.group.position.set(0, 0, arms[holder].gripCentre);
     entry.group.rotation.set(holder === "left" ? 0 : Math.PI, 0, Math.PI / 2);
-  } else if (entry.group.parent !== cupLayer) {
-    model.robot.updateMatrixWorld(true);
-    cupLayer.attach(entry.group);       // keeps where it was let go
+  } else {
+    if (entry.group.parent !== cupLayer) cupLayer.attach(entry.group);
+    // A viewer may join after release, or after the empty arm has moved on.
+    // Placement XY is already calibrated; its Z is a flange target.
+    const place = entry.motion?.placement;
+    if (step === "right_release" && Number.isFinite(place?.x) && Number.isFinite(place?.y)) {
+      entry.group.position.set(place.x / 1000, place.y / 1000, 0);
+      entry.group.rotation.set(0, 0, 0);
+    } else if (step !== "right_release") {
+      entry.group.position.set(entry.sourceX, entry.sourceY, 0);
+      entry.group.rotation.set(Math.PI, 0, 0);
+    }
     settleOnTable(entry.group);
   }
   entry.holder = holder;
 }
 
 function updateCups() {
-  if (!clock.ready) return;
   // The arms are drawn playbackDelay behind; move a cup when that playback
   // reaches the moment the dashboard saw the grip/release step finish.
-  const playedBack = clock.serverTime(performance.now() / 1000) - playbackDelay;
+  const playedBack = clock.ready ? clock.serverTime(performance.now() / 1000) - playbackDelay : Infinity;
   for (const entry of cups.values()) {
-    while (entry.pending.length && entry.pending[0].at <= playedBack) moveCup(entry, entry.pending.shift().holder);
+    if (entry.wanted !== entry.holder) {
+      const transfer = cupHolder(entry.motion, playedBack);
+      if (transfer.holder !== entry.holder) moveCup(entry, transfer);
+    }
     entry.group.getWorldPosition(entry.label.position);
     entry.label.position.z += CUP_HEIGHT_M / 2 + 0.03;
   }
@@ -463,19 +471,6 @@ async function pollPose(generation) {
   if (running && generation === pollGeneration) poseTimer = setTimeout(() => pollPose(generation), POSE_INTERVAL_MS);
 }
 
-async function pollScene(generation) {
-  if (!running || generation !== pollGeneration) return;
-  try {
-    const response = await fetch("/api/state", { cache: "no-store", credentials: "same-origin" });
-    if (response.ok) {
-      const state = await response.json();
-      if (!running || generation !== pollGeneration) return;
-      acceptScene(state);
-    }
-  } catch { /* keep the last cell view */ }
-  if (running && generation === pollGeneration) sceneTimer = setTimeout(() => pollScene(generation), SCENE_INTERVAL_MS);
-}
-
 // ------------------------------------------------------------- render ----
 
 function resize() {
@@ -512,7 +507,7 @@ function setRunning(visible) {
   if (!started || visible === running) return;
   running = visible;
   const generation = ++pollGeneration;
-  clearTimeout(poseTimer); clearTimeout(sceneTimer);
+  clearTimeout(poseTimer);
   if (animationFrame !== null) cancelAnimationFrame(animationFrame);
   animationFrame = null;
   if (running) {
@@ -520,7 +515,6 @@ function setRunning(visible) {
     lastFrame = 0;
     animationFrame = requestAnimationFrame(frame);
     pollPose(generation);
-    pollScene(generation);
   }
 }
 
@@ -600,6 +594,10 @@ function onVisibility() {
 }
 
 if (panel && host) {
+  // Use the same accepted /api/state snapshots as the rest of the dashboard.
+  window.addEventListener("assistant-state", (event) => {
+    if (running && cupLayer) acceptScene(event.detail);
+  });
   fullButton?.addEventListener("click", () => (isFullScreen() ? exitFullScreen() : enterFullScreen()));
   exitFullButton?.addEventListener("click", exitFullScreen);
   document.addEventListener("fullscreenchange", syncFullScreenButton);

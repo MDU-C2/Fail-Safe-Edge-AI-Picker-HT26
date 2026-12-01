@@ -107,7 +107,7 @@ class _NativeWebFactory:
                                  "verification_frames": 0, "per_cup_capture": True,
                                  "between_cup_grid_check": True, "continuous_batch": False,
                                  "depth_frames": depth_frames,
-                                 "camera_z": getattr(args, "camera_z", False),
+                                 "camera_z": getattr(args, "camera_z", True),
                                  "confidence_threshold": confidence},
                          memory={"guard_required_mib": 128, "checked": False})
             if sys.platform == "linux":
@@ -166,7 +166,7 @@ class _NativeWebFactory:
                                  tag_offset=calibration.offset, speed=getattr(args, "speed", None),
                                  recovery=recovery, placing_grid=grid, verification_frames=1,
                                  strict_single_verification=True, max_result_age=max_age,
-                                 camera_z=getattr(args, "camera_z", False),
+                                 camera_z=getattr(args, "camera_z", True),
                                  between_cup_check=True, between_cup_grid_check=True,
                                  continuous_batch=False, right_park_pose=right_camera_park_pose())
             language = LanguageController(session, DisabledIntentClient(),

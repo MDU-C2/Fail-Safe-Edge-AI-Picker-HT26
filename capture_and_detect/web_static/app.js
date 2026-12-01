@@ -6,7 +6,7 @@
   const dom = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), (el) => [el.id, el]));
   let state = null;
   let connected = false;
-  let posting = false;
+  let posting = null; // Path of the ordinary request currently being submitted.
   let stopPosting = false;
   let quickPosting = false;
   let quickGeneration = 0;
@@ -44,6 +44,7 @@
   const needsRecovery = () => Boolean(state?.recovery_required || (state?.mode === "live"
     && gatewayRecovery.status === "idle" && !gatewayRecovery.client_id
     && ["failed", "cancelled"].includes(gatewayRecovery.queue?.state)));
+  const recovering = () => posting === "/api/recovery" || (state?.busy && state.operation === "recovery");
   const actionable = () => idle() && !localStopInhibit && !state?.stop_requested;
   const controlActionable = () => actionable() && !needsRecovery();
   const canStop = () => connected && !state?.read_only && Boolean(state?.ready || state?.devices?.active_id) && !stopPosting && !state?.stop_in_flight;
@@ -435,7 +436,18 @@
       const baseZ = cup.robot_mm ? cup.robot_mm.z : null;
       const gripText = Number.isFinite(cup.pick_z) ? ` · grip ${Math.round(cup.pick_z)} mm${cup.camera_z ? "" : " (fixed)"}` : "";
       height.textContent = Number.isFinite(baseZ) ? `Height ${Math.round(baseZ)} mm${gripText}` : "Height unavailable";
-      card.append(topline, confidence, height, status);
+      const grip = document.createElement("span");
+      grip.className = "confidence cup-grip";
+      const diameter = Number.isFinite(cup.diameter) ? `Base Ø${cup.diameter.toFixed(1)} mm` : "Base diameter unavailable";
+      const opening = Number.isFinite(cup.gripper_opening_mm) ? ` · opening ${cup.gripper_opening_mm.toFixed(1)} mm` : "";
+      grip.textContent = diameter + opening;
+      grip.title = "The left gripper sets this opening before approaching the cup; final gripping happens after descent.";
+      const neighbours = document.createElement("span");
+      neighbours.className = "confidence cup-neighbours";
+      neighbours.textContent = Number.isSafeInteger(cup.neighbour_count) && cup.neighbour_count >= 0
+        ? `${cup.neighbour_count} neighbour${cup.neighbour_count === 1 ? "" : "s"}${Number.isFinite(cup.grip_clearance) ? ` · clearance ${cup.grip_clearance.toFixed(1)} mm` : ""}`
+        : "Neighbour count unavailable";
+      card.append(topline, confidence, height, grip, neighbours, status);
       card.title = cup.blocked_reason || `Select cup ${cup.id}`;
       card.setAttribute("aria-label", `Cup ${cup.id}, ${label.textContent}${cup.blocked_reason ? `: ${cup.blocked_reason}` : ""}`);
       card.addEventListener("click", () => chooseCup(cup.id));
@@ -1140,7 +1152,7 @@
     const capacity = availableLocations().length;
     hide("batch-tools", !pickable.length);
     text("batch-summary", `${pickable.length} cup${pickable.length === 1 ? "" : "s"} available for picking`);
-    text("batch-hint", !safeScan() ? "Scan again before selecting a batch." : !gridReady() ? "Load a valid placement grid before picking." : !capacity ? "No available placement locations remain." : state?.motion?.dynamic_batch ? `Pick all follows the current workspace after every placement, including moved and new cups. ${capacity} destination${capacity === 1 ? "" : "s"} available.${state?.motion?.between_cup_grid_check ? " Grid occupancy also refreshes; camera-cleared cells can be reused." : ""}${state?.motion?.continuous_batch ? " When the workspace is empty, both arms go Home once; the camera keeps watching for new cups until Stop." : ""} Single-cup actions still pick only one cup.` : capacity < pickable.length ? `Room for ${capacity} of ${pickable.length} cups. The preview selects the highest confidence cups that fit.` : "Review every cup and destination before confirming.");
+    text("batch-hint", !safeScan() ? "Scan again before selecting a batch." : !gridReady() ? "Load a valid placement grid before picking." : !capacity ? "No available placement locations remain." : state?.motion?.dynamic_batch ? `Pick all scans again after every placement and chooses a cup with the fewest neighbours and a clear grip approach, including moved and new cups. ${capacity} destination${capacity === 1 ? "" : "s"} available.${state?.motion?.between_cup_grid_check ? " Grid occupancy also refreshes; camera-cleared cells can be reused." : ""}${state?.motion?.continuous_batch ? " When the workspace is empty, both arms go Home once; the camera keeps watching for new cups until Stop." : ""} Single-cup actions still pick only one cup.` : capacity < pickable.length ? `Room for ${capacity} of ${pickable.length} cups. The preview chooses cups with the fewest neighbours first, then detection confidence.` : "Review the neighbour-based cup order and every destination before confirming.");
     dom["batch-button"].disabled = !canAct || pending || !safeScan() || !pickable.length || !gridReady() || !capacity;
     dom["cancel-button"].disabled = !canAct || !pending;
     dom["recovery-button"].disabled = !idle() || Boolean(state?.stop_in_flight) || !dom["recovery-ack"].checked || !needsRecovery();
@@ -1149,13 +1161,20 @@
     const resetAvailable = liveReset && state.reset_home_available === true;
     const resetReady = resetAvailable && idle() && !state.stop_in_flight;
     hide("reset-button", !liveReset);
-    hide("reset-unavailable", resetAvailable);
+    hide("reset-unavailable", !liveReset || resetAvailable);
     text("reset-unavailable", "This picker does not provide Reset & home. Use Unblock only for a failed batch.");
     dom["reset-button"].disabled = !resetReady;
-    const recoveryError = needsRecovery() ? asMessage(transientError || state?.error) : "";
-    text("recovery-error", recoveryError ? `Recovery is still blocked: ${recoveryError}` : "");
-    hide("recovery-error", !recoveryError);
-    document.querySelectorAll(".cup-card").forEach((card) => { card.disabled = !connected || Boolean(state?.busy) || posting || pending; });
+    let recoveryStatus = "";
+    if (recovering()) {
+      recoveryStatus = "Checking the recovery request. Waiting for the controller’s result…";
+    } else if (needsRecovery()) {
+      const error = asMessage(transientError || state?.error);
+      if (error) recoveryStatus = `Recovery is still blocked: ${error}`;
+      else if (!state.recovery_required) recoveryStatus = `The latest gateway report shows a ${gatewayRecovery.queue.state} queue.`;
+    }
+    text("recovery-error", recoveryStatus);
+    hide("recovery-error", !recoveryStatus);
+    document.querySelectorAll(".cup-card").forEach((card) => { card.disabled = !connected || Boolean(state?.busy || posting || pending); });
     text("model-label", state?.mode === "demo" ? "Sample commands · demo" : "Commands · use Assistant for Astra");
     text("command-hint", "Start prepares a batch. Stop, status and help also work while the controller is busy. Every movement requires confirmation.");
     dom["command-input"].placeholder = state?.llm_enabled ? "Pick cup two…" : "Try goto 2 or hover 2…";
@@ -1242,7 +1261,7 @@
     renderSelection();
     renderPlacements();
     renderProposal();
-    hide("recovery-panel", !needsRecovery());
+    hide("recovery-panel", !needsRecovery() && !recovering());
     renderActivity();
     renderControls();
     renderNavigation();
@@ -1382,7 +1401,7 @@
       controlDeadline = 0;
       dom["recovery-ack"].checked = false;
       dom["robot-control-ack"].checked = false;
-    } else posting = true;
+    } else posting = path;
     // Each explicit recovery attempt consumes the inspection acknowledgement.
     // A rejection or unknown result must never silently retry the same approval.
     if (path === "/api/reset_home" || path === "/api/recovery") dom["recovery-ack"].checked = false;
@@ -1417,7 +1436,7 @@
     } finally {
       clearTimeout(timeout);
       if (stopping) stopPosting = false;
-      else posting = false;
+      else posting = null;
       render();
     }
   }

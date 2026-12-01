@@ -175,3 +175,22 @@ def test_status_requests_allow_an_in_progress_commit_but_connect_quickly(monkeyp
         client.state()
     assert request.call_args.kwargs["timeout"] == (1.0, 15)
     assert request.call_count == 1
+
+
+def test_initial_inspection_uses_one_deadline_for_a_slow_read(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+
+    def time_out(_method, _url, **options):
+        timeout = options["timeout"]
+        assert timeout.connect_timeout == 1.0 and timeout.total == 15.0
+        clock[0] += timeout.total
+        raise requests.ReadTimeout("private connection details")
+
+    request = Mock(side_effect=time_out)
+    monkeypatch.setattr(requests, "request", request)
+    client = module.CoordinatorClient("http://lynx.invalid:8092", "test-token", "primary")
+    with pytest.raises(module.CoordinatorUnavailable, match="timed out") as error:
+        client.inspection_state()
+    assert "private connection details" not in str(error.value)
+    assert request.call_count == 1 and clock[0] == 115.0
