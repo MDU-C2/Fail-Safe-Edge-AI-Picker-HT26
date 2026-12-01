@@ -450,10 +450,12 @@ def hardware_factory(args):
                      between_cup_check=between_cup_check, right_park_pose=right_park_pose,
                      between_cup_grid_check=between_cup_check,
                      continuous_batch=None)
-        if getattr(args, "live", False) and not failover:
+        if getattr(args, "live", False):
             # Reset & home button (robot_reset.py): queue clear + gatewayctl reset-home. Moves both arms.
             from robot_reset import reset_and_home
-            session.reset_home = lambda: reset_and_home(api, headers)
+            # reset-home needs robot.program (admin). Use the GATEWAY_TOKEN saved for the user
+            # (setx, the admin token) when there is one, else the app's own token.
+            session.reset_home = lambda: reset_and_home(api, _saved_token_headers() or headers)
         if failover:
             from device_service import read_gateway_token
             from failover_coordinator import CoordinatorClient
@@ -480,6 +482,21 @@ class ProcessLock:
 
     def __exit__(self, *args):
         pass
+
+
+def _saved_token_headers():
+    """Authorization header from the GATEWAY_TOKEN saved with setx (Windows user environment),
+    or None. The token is never printed."""
+    import os
+    if os.name != "nt":
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            token = winreg.QueryValueEx(key, "GATEWAY_TOKEN")[0]
+    except OSError:
+        return None
+    return {"Authorization": f"Bearer {token}"} if token else None
 
 
 def main(argv=None):

@@ -99,7 +99,7 @@ class CupInventoryTests(unittest.TestCase):
         for x, y, offset in [(350, -150, (-170, -170, 0)), (710, 345, (0, 80, 0))]:
             with self.subTest(x=x, y=y):
                 self.assertEqual(len(hover_moves({"x": x, "y": y, "z": 50}, tag_offset=offset)), 2)
-        for x, y in [(349, 100), (711, 100), (500, -151), (500, 346)]:
+        for x, y in [(299, 100), (711, 100), (500, -151), (500, 346)]:
             with self.subTest(x=x, y=y):
                 with self.assertRaisesRegex(SelectionError, "taped pick area"):
                     hover_moves({"x": x, "y": y, "z": 50})

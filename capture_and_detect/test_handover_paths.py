@@ -2,7 +2,7 @@
 
 import unittest
 
-from cup_inventory import GRIPPER_TCP_Z, LEFT_DOWN, LEFT_READY, X_MIN, SelectionError
+from cup_inventory import GRIPPER_TCP_Z, LEFT_DOWN, LEFT_READY, X_MIN, Y_MIN, SelectionError
 from sim_handover_plan import (
     CARRY_MAX_ACC, FLIP_ACCELERATION, FLIP_SPEED, LEFT_LIFT, OVERLAP_MIN_Y, PLACE_ABOVE, RIGHT_DOWN,
     RIGHT_SIDE, RIGHT_UP, RUN_HANDOVER_L, RUN_LEFT_CLEAR, RUN_LEFT_TOP, RUN_PICK_Z, RUN_PLACE,
@@ -127,7 +127,8 @@ class HandoverPathTests(unittest.TestCase):
         pick = stage(self.plan(), "pick")
         self.assertEqual([j["name"] for j in pick], ["approach_cup", "grip_cup", "right_to_via"])
         self.assertEqual([xyz(p) for p in pick[-1]["body"]["points"]], [RUN_R_VIA])
-        self.assertLess(RUN_R_VIA[0], X_MIN)
+        # outside the pick area: in X, or (X_MIN 300 since 2026-12-01) in Y
+        self.assertTrue(RUN_R_VIA[0] < X_MIN or RUN_R_VIA[1] < Y_MIN)
 
     def test_right_waits_beside_while_the_left_brings_the_cup_as_in_the_real_runs(self):
         lift = stage(self.plan(), "lift")

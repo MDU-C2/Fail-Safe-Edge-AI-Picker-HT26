@@ -16,6 +16,7 @@ from handover_plan import (CAMERA_Z_FLOOR, CAMERA_Z_OFFSET, DEPTH_Z_MAX, DEPTH_Z
                            SMOOTH_ACCELERATION, SMOOTH_RAMP, CARRY_MAX_ACC, handover_jobs,
                            pick_position_problem, pick_tcp_z, LEFT_GAP_CLOSED, left_gripper_position,
                            normalize_phase_speeds, effective_phase_speeds)
+from tray import load_tray
 from operator_commands import COMMAND_HELP, START_COMMANDS, STOP_COMMANDS
 from robot_controls import RobotControls, control_plan, valid_speed
 
@@ -248,8 +249,7 @@ class WebController:
             return True
 
     def _can_reset_home(self):
-        return (self.mode == "live" and getattr(self.session, "failover", None) is None
-                and callable(getattr(self.session, "reset_home", None)))
+        return self.mode == "live" and callable(getattr(self.session, "reset_home", None))
 
     def state(self):
         with self._lock:
@@ -482,6 +482,7 @@ class WebController:
                 observation = inventory["placement_observation"]
                 public_inventory["placement_observation"] = {key: copy.deepcopy(observation[key]) for key in
                     ("frame_count", "applied", "message", "released_ids", "slots", "cup_summary") if key in observation}
+            public_inventory["tray"] = copy.deepcopy(inventory.get("tray")) or load_tray()   # 3D view (tray.json)
             public_inventory.update(cups=cups, image_url=(f"/api/image/{image_capture}" if image else None))
         proposal = None
         deadline = None
@@ -722,6 +723,17 @@ class WebController:
                 self._publish_busy()
                 self.event(message, "warning")
                 self._stop_worker.submit(self._run_stop)
+                return {"accepted": True}
+            if (operation == "reset_home" and self._normal_busy and not self._stop_busy
+                    and self._state["stop_requested"]):
+                # The normal worker is still stuck in its operation after Stop: run Reset & home
+                # on the (idle) stop worker. Stop already bumped the generation, so the stuck
+                # operation cannot send anything more when it wakes up.
+                self._request_ids.add(request_id)
+                self._stop_busy = True
+                self._publish_busy()
+                self._update(error=None, message="Resetting RAPID and sending both arms home…")
+                self._stop_worker.submit(self._run_reset_after_stop, self._generation)
                 return {"accepted": True}
             if self._state["busy"]:
                 raise WebError("The controller is busy. No extra action was queued.")
@@ -1014,10 +1026,27 @@ class WebController:
                     self._normal_busy, self._normal_operation = False, None
                     self._publish_busy()
 
-    def _reset_home(self, generation):
+    def _run_reset_after_stop(self, generation):
+        """Reset & home on the stop worker while the normal worker is still busy (after Stop)."""
+        try:
+            result = self._reset_home(generation, cancel_language=False)
+            with self._lock:
+                self._update(message=result["message"], error=None)
+            self.event(result["message"])
+        except Exception as error:
+            with self._lock:
+                self._update(error=str(error), message=str(error))
+            self.event(str(error), "error")
+        finally:
+            with self._lock:
+                self._stop_busy = False
+                self._publish_busy()
+
+    def _reset_home(self, generation, cancel_language=True):
         """Reset & home button: clear the gateway queue, RAPID reset, both arms home (robot_reset.py),
         then the same inspected recovery as Unblock failed batch. Moves both arms."""
-        self.language.cancel()
+        if cancel_language:          # not from the stop worker: the busy worker may hold the language lock
+            self.language.cancel()
         if self.mode != "live":
             return {"message": "Preview mode: Reset & home sent nothing to the robot."}
         self._check_generation(generation)

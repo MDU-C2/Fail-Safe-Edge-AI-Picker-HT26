@@ -172,7 +172,7 @@ class HandoverPlanTests(unittest.TestCase):
     def test_outside_v4_source_xy_workspace_is_blocked(self):
         for cup, offset in ((dict(self.cup, y=-627.1), (0, 0, 0)),
                             (dict(self.cup, y=708.2), (0, 0, 0)),
-                            (dict(self.cup, x=349), (0, 0, 0)),
+                            (dict(self.cup, x=299), (0, 0, 0)),
                             (dict(self.cup, x=711), (0, 0, 0))):
             with self.subTest(cup=cup, offset=offset), self.assertRaisesRegex(SelectionError, "pick area"):
                 handover_jobs(cup, place=self.place, tag_offset=offset)
@@ -185,7 +185,7 @@ class HandoverPlanTests(unittest.TestCase):
             jobs = handover_jobs(cup, place=self.place)
             descent = next(job["body"]["points"][-1] for job in jobs if job["name"] == "approach_cup")
             self.assertEqual((descent["z"], descent["rz"]), (245, 45))   # PICK_Z 95 + TCP 150
-        for x, y in ((349, 100), (801, 100), (500, -231), (500, 421)):
+        for x, y in ((299, 100), (801, 100), (500, -231), (500, 421)):
             with self.assertRaises(SelectionError):
                 handover_jobs(dict(self.cup, x=x, y=y), place=self.place)
 
