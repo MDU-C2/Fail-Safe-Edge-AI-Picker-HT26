@@ -6,52 +6,44 @@
       "x": 350,
       "y": -260,
       "z": 230,
-      "occupied": true
+      "occupied": true,
+      "reserved": true,
+      "reservation_id": "98059a4885bc412fbbcb449a8c42f9a3"
     },
     {
       "id": 3,
       "x": 450,
       "y": -260,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "375e408239184a3b8dc5d6cb6c92d952"
+      "occupied": false
     },
     {
       "id": 4,
       "x": 550,
       "y": -260,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "375e408239184a3b8dc5d6cb6c92d952"
+      "occupied": false
     },
     {
       "id": 5,
       "x": 650,
       "y": -260,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "375e408239184a3b8dc5d6cb6c92d952"
+      "occupied": false
     },
     {
       "id": 8,
       "x": 350,
       "y": -380,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "375e408239184a3b8dc5d6cb6c92d952"
+      "occupied": true
     },
     {
       "id": 9,
       "x": 450,
       "y": -380,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "375e408239184a3b8dc5d6cb6c92d952"
+      "occupied": true
     },
     {
       "id": 10,

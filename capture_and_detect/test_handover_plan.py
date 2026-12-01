@@ -184,7 +184,7 @@ class HandoverPlanTests(unittest.TestCase):
             self.assertIsNone(pick_position_problem(cup))
             jobs = handover_jobs(cup, place=self.place)
             descent = next(job["body"]["points"][-1] for job in jobs if job["name"] == "approach_cup")
-            self.assertEqual((descent["z"], descent["rz"]), (229, 45))
+            self.assertEqual((descent["z"], descent["rz"]), (254, 45))   # PICK_Z 95 + 159
         for x, y in ((349, 100), (801, 100), (500, -231), (500, 421)):
             with self.assertRaises(SelectionError):
                 handover_jobs(dict(self.cup, x=x, y=y), place=self.place)

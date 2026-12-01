@@ -1,0 +1,65 @@
+"""Offline tests for the tray grip rules (tray.py + pick_order.set_web_grips)."""
+
+import json
+import unittest
+
+from pick_order import set_web_grips
+from tray import TRAY_FILE, grip_rule, load_tray, walls
+
+# A square tray 400..800 x -200..200 with one pin row along X at y = 0.
+TRAY = {"corners": [[400, -200], [400, 200], [800, 200], [800, -200]],
+        "pin_rows": [{"name": "row", "start": [420, 0], "end": [780, 0], "half_width_mm": 15}]}
+
+
+def cup(x, y, **extra):
+    return {"x": x, "y": y, "z": 50, "diameter": 65, "status": "available", **extra}
+
+
+class TrayGripTests(unittest.TestCase):
+    def test_cup_on_a_pin_row_grips_across_the_row(self):
+        on_row = cup(600, 10)
+        set_web_grips([on_row], tray=TRAY)
+        self.assertEqual(on_row["grip_rule"], "pins")
+        self.assertIn(on_row["rz"], (90.0, 270.0))           # jaws along Y, between the pins
+        self.assertTrue(on_row["grip_safe"])
+
+    def test_cup_near_a_wall_grips_parallel_to_it(self):
+        near_far_wall = cup(760, 100)                       # far wall runs along Y
+        near_side_wall = cup(600, 170)                      # side wall runs along X
+        set_web_grips([near_far_wall, near_side_wall], tray=TRAY)
+        self.assertEqual((near_far_wall["grip_rule"], near_side_wall["grip_rule"]), ("edge", "edge"))
+        self.assertIn(near_far_wall["rz"], (90.0, 270.0))
+        self.assertEqual(near_side_wall["rz"], 180.0)
+
+    def test_pins_win_over_the_edge_and_handle_angles_outside_the_rule_are_dropped(self):
+        both = cup(780, 0, has_handle=True, rz=180)
+        set_web_grips([both], tray=TRAY)
+        self.assertEqual(both["grip_rule"], "pins")
+        self.assertIn(both["rz"], (90.0, 270.0))
+
+    def test_open_tray_floor_and_no_tray_keep_the_old_behaviour(self):
+        middle, untouched = cup(600, 100), cup(600, 100)
+        set_web_grips([middle], tray=TRAY)
+        set_web_grips([untouched])
+        self.assertIsNone(middle["grip_rule"])
+        self.assertEqual((middle["rz"], untouched["rz"]), (180.0, 180.0))
+        self.assertIsNone(grip_rule(cup(600, 0), None))
+        self.assertEqual(walls(None), ())
+
+    def test_rule_angle_still_turns_a_little_to_clear_a_neighbour(self):
+        target, neighbour = cup(600, 0), cup(625, 95)         # neighbour just off the jaw line
+        set_web_grips([target, neighbour], tray=TRAY)
+        self.assertEqual(target["grip_rule"], "pins")
+        turn = abs(((target["rz"] - 180) + 90) % 180 - 90)
+        self.assertGreaterEqual(turn, 80)                       # within 10 degrees of across
+
+    def test_measured_tray_file_is_valid(self):
+        tray = load_tray()
+        self.assertIsNotNone(tray, f"{TRAY_FILE} missing")
+        self.assertEqual(len(walls(tray)), 4)
+        self.assertEqual(len(tray["pin_rows"]), 3)
+        json.dumps(tray)
+
+
+if __name__ == "__main__":
+    unittest.main()

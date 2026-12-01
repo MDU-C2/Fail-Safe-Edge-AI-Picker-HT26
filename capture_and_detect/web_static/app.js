@@ -433,8 +433,10 @@
       const height = document.createElement("span");
       height.className = "confidence cup-height";
       const baseZ = cup.robot_mm ? cup.robot_mm.z : null;
-      const gripText = Number.isFinite(cup.pick_z) ? ` · grip ${Math.round(cup.pick_z)} mm${cup.camera_z ? "" : " (fixed)"}` : "";
-      height.textContent = Number.isFinite(baseZ) ? `Height ${Math.round(baseZ)} mm${gripText}` : "Height unavailable";
+      const gripText = Number.isFinite(cup.pick_z) ? ` · grip ${Math.round(cup.pick_z)} mm${!cup.camera_z ? " (fixed)" : cup.depth_rejected ? " (depth rejected)" : ""}` : "";
+      const rule = cup.grip_rule === "pins" ? " (pins: across the row)" : cup.grip_rule === "edge" ? " (edge: parallel)" : "";
+      const turnText = Number.isFinite(cup.rz) ? ` · rz ${Math.round(cup.rz)}°${rule}` : "";
+      height.textContent = Number.isFinite(baseZ) ? `Height ${Math.round(baseZ)} mm${gripText}${turnText}` : "Height unavailable";
       card.append(topline, confidence, height, status);
       card.title = cup.blocked_reason || `Select cup ${cup.id}`;
       card.setAttribute("aria-label", `Cup ${cup.id}, ${label.textContent}${cup.blocked_reason ? `: ${cup.blocked_reason}` : ""}`);
