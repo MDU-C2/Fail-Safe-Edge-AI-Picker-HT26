@@ -20,7 +20,6 @@ using json = nlohmann::json;
 constexpr int kMaxWidth = 1920, kMaxHeight = 1080;
 constexpr std::size_t kMaxDetections = 64, kMaxMaskBytes = 64 * 1024 * 1024;
 constexpr std::size_t kMaxObjectCropPixels = 262144, kMaxRetainedCropPixels = 8388608;
-constexpr int kEdgePixels = 5;
 constexpr double kCupZMin = -30.0, kCupZMax = 150.0;
 
 [[noreturn]] void invalid(const char* message) { throw std::invalid_argument(message); }
@@ -142,12 +141,11 @@ struct MaskGeometry {
     cv::Mat crop;
     // Crop-local uint32 indices avoid two full-image cv::Point vectors when a
     // large mask is returned. Each index is bounded by 1920*1080.
-    PixelIndices pixels, inner;
+    PixelIndices pixels, core;
     double u = 0, v = 0;
 };
 
-MaskGeometry mask_geometry(const cv::Mat& raw, int origin_x, int origin_y,
-                           int width, int height) {
+MaskGeometry mask_geometry(const cv::Mat& raw, int origin_x, int origin_y) {
     MaskGeometry result;
     const auto local = cv::boundingRect(raw);
     if (local.empty()) invalid("Native mask is empty");
@@ -165,23 +163,20 @@ MaskGeometry mask_geometry(const cv::Mat& raw, int origin_x, int origin_y,
     }
     result.u = static_cast<double>(sx)/result.pixels.size();
     result.v = static_cast<double>(sy)/result.pixels.size();
-    // Five explicit background pixels reproduce full-frame erosion. At a
-    // genuine image edge, clipping preserves OpenCV's high exterior border.
-    const cv::Rect frame(0, 0, width, height);
-    const cv::Rect expanded = (result.bounds + cv::Size(2*kEdgePixels, 2*kEdgePixels)
-                               - cv::Point(kEdgePixels, kEdgePixels)) & frame;
-    cv::Mat padded(expanded.height, expanded.width, CV_8U, cv::Scalar(0));
-    result.crop.copyTo(padded(cv::Rect(result.bounds.x-expanded.x, result.bounds.y-expanded.y,
-                                       result.bounds.width, result.bounds.height)));
-    cv::Mat shrunk;
-    cv::erode(padded, shrunk, cv::Mat::ones(2*kEdgePixels+1, 2*kEdgePixels+1, CV_8U));
-    result.inner.reserve(result.pixels.size());
+    // Match picker_depth.mask_depth: central half of the tight mask bounds,
+    // rounded up and intersected with the original mask. An empty core stays
+    // empty; edges must never become substitute depth evidence.
+    const int core_width = (result.bounds.width+1)/2;
+    const int core_height = (result.bounds.height+1)/2;
+    const int left = (result.bounds.width-core_width)/2;
+    const int top = (result.bounds.height-core_height)/2;
+    result.core.reserve(result.pixels.size());
     for (const auto index : result.pixels) {
-        const int x = result.bounds.x+index%result.bounds.width;
-        const int y = result.bounds.y+index/result.bounds.width;
-        if (shrunk.at<unsigned char>(y-expanded.y, x-expanded.x)) result.inner.push_back(index);
+        const int x = index%result.bounds.width;
+        const int y = index/result.bounds.width;
+        if (x >= left && x < left+core_width && y >= top && y < top+core_height)
+            result.core.push_back(index);
     }
-    if (result.inner.empty()) result.inner = result.pixels;
     return result;
 }
 
@@ -214,7 +209,7 @@ json segmentation(const MaskGeometry& mask) {
 json describe(const std::string& name, double confidence, const MaskGeometry& mask,
               const std::vector<cv::Mat>& depths, const CameraGeometry& camera) {
     auto calibrated_median = [&](const cv::Mat& depth) -> std::optional<double> {
-        const auto raw = values_at(depth, mask.bounds, mask.inner);
+        const auto raw = values_at(depth, mask.bounds, mask.core);
         const double value = raw ? camera.depth_calibration.correct(*raw) : 0.;
         return value > 0. ? std::optional<double>(value) : std::nullopt;
     };
@@ -336,7 +331,7 @@ nlohmann::json describe_objects(const nlohmann::json& detections,
         retained_crop_pixels += size;
         // Detector.analyse skips empty masks without renumbering detections.
         if (!cv::countNonZero(raw)) continue;
-        const auto mask = mask_geometry(raw, x, y, width, height);
+        const auto mask = mask_geometry(raw, x, y);
         auto object = describe(name, score, mask, depths, camera);
         object["detection_id"] = index;
         object["bbox_xyxy"] = {rounded(box[0], 1), rounded(box[1], 1), rounded(box[2], 1), rounded(box[3], 1)};

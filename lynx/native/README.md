@@ -268,7 +268,7 @@ invalid framing or startup failure exits with nonzero status.
 ## C++ depth and placement ports; offline validation
 
 `object_depth.cpp` exposes `describe_objects(detections, masks, depths, config)`.
-It ports the V4-style `Detector.describe`, eroded-mask depth sampling,
+It ports the current `Detector.describe`, central-mask depth sampling,
 cup/base association, rounding and
 packed segmentation. Object robot coordinates exclude `tag_offset`, matching
 the detector contract; the planner applies its configured offset. Placement
@@ -276,7 +276,9 @@ geometry applies that offset when mapping depth into the physical grid.
 
 One depth image omits temporal fields. With multiple images, the **latest
 segmentation** selects samples in every depth frame; positive mask medians are
-averaged and missing samples are ignored, as in V4. There is no core-coverage
+averaged and missing samples are ignored. Each frame samples the central half
+of the mask bounding box, intersected with the mask; missing core evidence does
+not fall back to edge pixels. There is no core-coverage
 or depth-spread rejection. Per-frame Z telemetry is preserved. Older depth
 images affect object coordinates only: **placement always uses the newest raw
 depth**, never an average image. Five burst samples do not count as five clear

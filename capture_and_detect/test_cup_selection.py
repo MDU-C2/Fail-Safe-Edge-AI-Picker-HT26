@@ -118,14 +118,14 @@ class CupSelectionTests(unittest.TestCase):
         session.scan()
         jobs = self.select(session, action="goto")
         bodies = {job["name"]: job["body"] for job in jobs}
-        self.assertEqual(bodies["left_open"]["position"], 7.5)
+        self.assertEqual(bodies["left_open"]["position"], 22.5)
         pick_points = bodies["approach_cup"]["points"][1:] + bodies["left_handover"]["points"][:1]
         self.assertEqual([point["rz"] for point in pick_points], [90, 90, 90])
         self.assertEqual(bodies["left_handover"]["points"][-1]["rz"], 180)
         self.assertEqual(capture.call_count, 1)
         self.assertEqual(robot.jobs, jobs)
         geometry = original["cups"][0]["last_verification"]["grip_geometry"]
-        self.assertEqual(geometry, {"diameter": 50, "aperture": 90, "rz": 90,
+        self.assertEqual(geometry, {"diameter": 50, "aperture": 120, "rz": 90,
                                     "has_handle": True, "pick_tcp_z_mm": 95})   # PICK_Z 95 (tray)
 
     def test_later_camera_geometry_is_not_requested_or_substituted(self):
@@ -187,7 +187,7 @@ class CupSelectionTests(unittest.TestCase):
         session, capture, robot, _ = self.session(fresh=fresh)
         handle_terminal(session, "scan")
         handle_terminal(session, "hover 1")
-        self.assertEqual([(c["x"], c["y"], c["z"]) for c in robot.commands], [(400, 100, 450), (500, 100, 409)])
+        self.assertEqual([(c["x"], c["y"], c["z"]) for c in robot.commands], [(400, 100, 450), (500, 100, 400)])
         capture.assert_called_once_with("scan")
         self.assertEqual(session.inventory["cups"][0]["status"], "at_hover")
         self.assertTrue(session.scan_usable)
@@ -199,7 +199,7 @@ class CupSelectionTests(unittest.TestCase):
         with patch("requests.post") as post, patch("requests.get") as get:
             session.scan()
             moves = [job["body"] for job in self.select(session)]
-            self.assertEqual([(c["x"], c["y"], c["z"]) for c in moves], [(400, 100, 450), (500, 100, 409)])
+            self.assertEqual([(c["x"], c["y"], c["z"]) for c in moves], [(400, 100, 450), (500, 100, 400)])
             post.assert_not_called()
             get.assert_not_called()
         self.assertTrue(session.scan_usable)
@@ -256,7 +256,7 @@ class CupSelectionTests(unittest.TestCase):
                                (inventory(capture="v1", sequence=11, tag_offset=session.tag_offset), 99)]
         session.scan()
         self.select(session)
-        self.assertEqual((robot.commands[1]["x"], robot.commands[1]["y"], robot.commands[1]["z"]), (385, 100, 409))
+        self.assertEqual((robot.commands[1]["x"], robot.commands[1]["y"], robot.commands[1]["z"]), (385, 100, 400))
         self.assertEqual(session.inventory["cups"][0]["x"], 500)
         self.assertEqual(session.inventory["cups"][0]["last_verification"]["jobs"][1]["endpoint"], "/robot/rws/move")
 
@@ -330,7 +330,7 @@ class CupSelectionTests(unittest.TestCase):
         pick_points = (jobs["approach_cup"]["body"]["points"][1:] +
                        jobs["left_handover"]["body"]["points"][:1])
         self.assertEqual([(p["x"], p["y"], p["z"]) for p in pick_points],
-                         [(485, 100, 409), (485, 100, 229), (485, 100, 409)])
+                         [(485, 100, 450), (485, 100, 245), (485, 100, 450)])
         self.assertEqual(robot.jobs[-1]["name"], "right_open_after_clear")
         self.assertIn("left_clear", jobs)
         self.assertFalse(any(job["endpoint"].endswith("/home") for job in robot.jobs))

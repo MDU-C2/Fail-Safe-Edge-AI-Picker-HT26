@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from cup_inventory import SelectionError, hover_moves
-from handover_plan import handover_jobs, left_only_jobs, pick_position_problem
+from handover_plan import handover_jobs, left_only_jobs, left_gripper_position, pick_position_problem
 from robot_client import RobotClient, RobotCommandError
 
 
@@ -45,6 +45,7 @@ class UnifiedMotionTests(unittest.TestCase):
     def test_unknown_aperture_opens_fully_and_known_apertures_are_clamped(self):
         for aperture, expected in ((None, None), (-1, 0), (0, 0), (40, 0), (75, 0), (95, 10), (125, 25), (145, 25)):
             with self.subTest(aperture=aperture):
+                self.assertEqual(left_gripper_position(aperture), 25 if expected is None else expected)
                 cup = dict(self.cup, aperture=aperture)
                 for jobs in (left_only_jobs(cup), handover_jobs(cup, place=self.place)):
                     body = next(job["body"] for job in jobs if job["name"] == "left_open")
@@ -71,6 +72,15 @@ class UnifiedMotionTests(unittest.TestCase):
         self.assertEqual(left_only_jobs(cup), left_only_jobs(self.cup))
         self.assertEqual(len(hover_moves(cup)), 2)
 
+    def test_explicit_unsafe_neighbour_grip_cannot_create_a_pick_plan(self):
+        cup = dict(self.cup, grip_safe=False, grip_clearance=-4.5)
+        self.assertIn("safe gripper", pick_position_problem(cup))
+        for planner in (lambda: handover_jobs(cup, place=self.place), lambda: left_only_jobs(cup)):
+            with self.assertRaisesRegex(SelectionError, "safe gripper"):
+                planner()
+        # Hovering at travel height remains a separate operation with no grip.
+        self.assertEqual(len(hover_moves(cup)), 2)
+
 
     def test_transfer_return_uses_known_clearances_without_lowering_left_arm(self):
         jobs = self.transfer(home_after_cup=True)
@@ -84,7 +94,8 @@ class UnifiedMotionTests(unittest.TestCase):
                          (420, -200, 310))
         for before, after in (("right_retreat", "left_close_return"),
                               ("left_close_return", "left_home_lateral"),
-                              ("right_clear", "right_home")):
+                              ("right_clear", "right_open_after_clear"),
+                              ("right_open_after_clear", "right_home")):
             self.assertIn(before, by_name[after]["after"])
         high = handover_jobs(self.cup, place=dict(self.place, z=620), home_after_cup=True)
         self.assertNotIn("right_home_raise", [job["name"] for job in high])

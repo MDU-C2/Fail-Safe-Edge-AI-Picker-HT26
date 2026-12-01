@@ -12,6 +12,7 @@ import argparse
 from contextlib import contextmanager
 import copy
 from datetime import datetime, timezone
+import errno
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ import math
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import tempfile
 import threading
@@ -27,6 +29,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
+from urllib3.util import Timeout
 
 ROLES = {"primary", "secondary", "tertiary"}
 PHASES = {"active", "finalizing", "watching", "complete", "blocked", "stopped"}
@@ -334,12 +337,18 @@ def _abandonment(value, *, run_id, submission_id, item):
     return validate_abandonment(value, run_id=run_id, submission_id=submission_id, queue=queue)
 
 
-def _http_json(method, url, headers, *, timeout, payload=None, limit=MAX_BODY):
+def _http_json(method, url, headers, *, timeout, payload=None, limit=MAX_BODY, deadline=None):
     """One bounded HTTP attempt. Never retry a possibly committed operation."""
     response = None
     try:
         options = {"headers": headers, "timeout": (min(1.0, timeout), timeout),
                    "allow_redirects": False, "stream": True}
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CoordinatorUnavailable("The state read timed out.")
+            # Include the connection handshake in this attempt's read budget.
+            options["timeout"] = Timeout(total=remaining, connect=min(1.0, remaining))
         if payload is not None:
             options["json"] = payload
         response = requests.request(method, url, **options)
@@ -349,7 +358,9 @@ def _http_json(method, url, headers, *, timeout, payload=None, limit=MAX_BODY):
             raise CoordinatorUnavailable("Service is temporarily unavailable.")
         if response.status_code != 200:
             raise CoordinatorError("Service rejected the request.")
-        deadline, raw = time.monotonic() + timeout, bytearray()
+        if deadline is None:
+            deadline = time.monotonic() + timeout
+        raw = bytearray()
         for chunk in response.iter_content(8192):
             raw.extend(chunk)
             if len(raw) > limit or time.monotonic() > deadline:
@@ -393,6 +404,55 @@ class CoordinatorClient:
 
     def state(self):
         return self._call("state", get=True)
+
+    def inspection_state(self):
+        """Reconnect only for the initial read, before any recovery actions."""
+        deadline = time.monotonic() + self.timeout
+        for attempt in range(3):
+            try:
+                return _http_json("GET", self.url + "/v1/state", self._headers,
+                                  timeout=self.timeout, deadline=deadline)
+            except CoordinatorUnavailable as error:
+                cause = error.__cause__
+                transient = (isinstance(cause, (requests.ConnectionError, requests.Timeout))
+                             and not isinstance(cause, (requests.exceptions.SSLError, requests.exceptions.ProxyError)))
+                delay = 0.25 * (attempt + 1)
+                if transient and attempt < 2 and deadline - time.monotonic() > delay:
+                    time.sleep(delay)
+                    continue
+                reason = self._connection_problem(cause) if cause is not None else str(error)
+                raise CoordinatorUnavailable(
+                    f"Cannot read the failover coordinator at {self.url}. {reason} "
+                    "Check the network connection and coordinator service, then retry the inspection. "
+                    "The batch remains blocked."
+                ) from error
+
+    @staticmethod
+    def _connection_problem(error):
+        """Describe transport failures without exposing headers or exception URLs."""
+        if isinstance(error, requests.exceptions.SSLError):
+            return "The TLS connection failed."
+        if isinstance(error, requests.exceptions.ProxyError):
+            return "The configured proxy could not reach the service."
+        if isinstance(error, requests.ConnectTimeout):
+            return "The connection timed out."
+        if isinstance(error, requests.Timeout):
+            return "The service timed out."
+        seen = set()
+        while error is not None and id(error) not in seen:
+            seen.add(id(error))
+            if isinstance(error, socket.gaierror):
+                return "The coordinator hostname could not be resolved."
+            if isinstance(error, ConnectionRefusedError):
+                return "The connection was refused."
+            if isinstance(error, ConnectionResetError):
+                return "The connection was reset."
+            if isinstance(error, TimeoutError):
+                return "The service timed out."
+            if isinstance(error, OSError) and error.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
+                return "The coordinator address is unreachable."
+            error = error.__cause__ or error.__context__
+        return "The connection failed."
 
     def start(self, run_id, settings):
         return self._call("start", {"run_id": run_id, "settings": settings})

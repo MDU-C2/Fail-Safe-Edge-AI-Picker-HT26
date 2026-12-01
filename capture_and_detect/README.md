@@ -24,8 +24,9 @@ terminal and `python capture_and_detect/web_app.py --demo` starts the UI preview
 
 `capture_and_detect.py` preserves the capture, detection and terminal workflow
 from `vision_detection4` at commit
-`52f54791e08709ce8e44d1f39b5687085ba8af21`; its `depth_average.py` helper remains
-unchanged. Normal dual-arm motion now uses the same smooth `handover_jobs` plan
+`52f54791e08709ce8e44d1f39b5687085ba8af21`; its `depth_average.py` helper now
+uses the central half of each detected mask's width and height for depth.
+Normal dual-arm motion now uses the same smooth `handover_jobs` plan
 in `handover_plan.py` as the UI. The terminal does not import the UI backend.
 Its capture behavior and command-line options remain:
 
@@ -105,8 +106,8 @@ or checks to the V4 terminal capture workflow.**
 
 The **Pick cups → Pickup height** control chooses the policy before a single pick
 or batch preview. **Fixed height** is the UI default: the pickup TCP is 70 mm.
-**Camera depth** uses the same calculation as the terminal workflow:
-`max(40, round(cup_base_z + 20, 1))` mm. The existing flange/gripper conversion is
+**Camera depth** sets the pickup TCP to
+`max(40, round(cup_base_z - 30, 1))` mm. The existing flange/gripper conversion is
 applied once. The mode only changes the pickup descent; handover, parking,
 placement and travel retain their existing plans.
 
@@ -208,8 +209,13 @@ empty-table reference. The separate `calibration/calibration.json` changes the
 Z tag offset from 40 to 20 mm and is not a substitute for that validated pair.
 
 `--depth-frames` defaults to **5**. Samples form one observation, not five grid
-checks. Cup geometry uses the V4 mask-depth rule and available positive depth
-samples, without the removed core/spread rejection. The latest matched RGB and
+checks. Both workflows use `DEPTH_CORE_FRACTION = 0.5`: a 100 × 80 pixel
+detection uses its central 50 × 40 pixels, intersected with the original YOLO
+mask. This removes approximately 25% from each side, retaining 50% of each
+dimension (about 25% of a rectangular mask's area), rather than a fixed pixel
+margin. The median uses only finite, positive depth values in that region;
+an empty or invalid core returns no depth instead of falling back to the edges.
+Available per-frame medians are averaged as before. The latest matched RGB and
 its raw aligned depth are retained for UI placement checks and saved images.
 An ordinary scan can use the latest matching pair and the available samples if
 the stream stops advancing. A MacBook after-placement check first waits for a
@@ -224,7 +230,7 @@ evidence remains from the manual scan and grid occupancy is not reassessed.
 
 Dual-arm and left-only travel TCP heights are **250 mm**.
 Requested gripper opening remains **diameter + 70 mm**. `--camera-z` is disabled by default; when enabled it uses
-`max(40, round(cup_base_z + 20, 1))` mm TCP for picking and replacing. Otherwise
+`max(40, round(cup_base_z - 30, 1))` mm TCP for picking and replacing. Otherwise
 pick TCP height is 70 mm. No movement occurs merely by launching the UI.
 
 The MacBook dashboard uses GPT-6 Astra, configured in **Settings**;
@@ -574,17 +580,17 @@ An optional **frozen empty-table reference** corrects spatial bias in the
 below-table check. The app automatically loads the grid's sibling file
 `<grid-stem>.table-reference.json` when present. The current outside-tray grid
 uses `placing_grid_outside_tray.table-reference.json`, fitted from the independently
-cleared placement area captured on 2026-11-26 after the camera calibration changed.
+cleared placement area captured on 2026-11-30, refitted for the +10 mm X adjustment.
 Its provenance records three independently clear five-frame bursts and a median
 of all 15 depth frames, retaining pixels invalid in any source frame as invalid.
-The fit RMS is 4.64 mm and the largest cell residual P99 is 11.18 mm, within the
+The fit RMS is 2.27 mm and the largest cell residual P99 is 6.72 mm, within the
 unchanged 5 mm and 15 mm limits. Cups outside the placement area are not included
 in the fit. No reference is learned during normal scans or from occupied cells;
 the fitter rejects corrected scans as a new baseline to prevent cumulative drift.
 
 `calibration_grid.json` uses the new `session_20261126_132106` scale, rotation,
-translation and camera intrinsics, while retaining its established grid tag
-offset `[-122, 0, 40]`. The terminal's source `calibration.json` remains unchanged
+translation and camera intrinsics, with grid tag offset `[-112, 0, 40]`
+(+10 mm on X from its original −122 mm). The terminal's source `calibration.json` remains unchanged
 with its Z offset of 20 mm. Picking applies only the X/Y tag offset; preserving
 the grid's Z offset does not change pick height. The grid's seven robot placement
 positions and 90 mm cells are unchanged. All execution devices must receive the
@@ -991,12 +997,14 @@ The detected base Z is checked. Without `--camera-z`, heights are fixed:
 
 | Position | Gripper TCP Z | Flange Z sent to RWS |
 | --- | ---: | ---: |
-| Above selected cup, smooth dual-arm | 250 mm | 409 mm |
-| Above selected cup, hover / left-only | 250 mm | 409 mm |
-| Pick selected cup | 70 mm | 229 mm |
+| Above selected cup, smooth dual-arm | 300 mm | 450 mm |
+| Above selected cup, hover / left-only | 250 mm | 400 mm |
+| Pick selected cup | 70 mm | 220 mm |
 
-With `--camera-z`, the pick TCP is `max(40, round(cup_base_z + 20, 1))`.
-The 159 mm difference is the existing gripper length. `tag_offset[2]` is not
+With `--camera-z`, the pick TCP is `max(40, round(cup_base_z - 30, 1))`.
+The UI adds 150 mm of vertical flange-to-TCP compensation, configured by
+`GRIPPER_TCP_Z` in `cup_inventory.py`. The separate `capture_and_detect*.py`
+terminal workflows retain their own 159 mm compensation. `tag_offset[2]` is not
 added to either pick-height mode. For example, stored X=600 and offset X=-115 gives
 commanded X=485 for approach, pick and lift.
 
@@ -1187,6 +1195,12 @@ robot watchdog. Independent robot stopping controls remain necessary. Recovery
 acknowledgement requires an explicit inspection checkbox and sends no robot command;
 it clears the recovery lock and requires a new scan, but does not clear grid reservations. Do not acknowledge it until the
 physical robot and cup have been checked.
+The gateway may retain an arm's earlier `ERR move failed` result after that arm
+stops. Inspection acknowledgement records this old error even if a later queue
+completed successfully on the other arm; it preserves the successful history.
+Commands to the other arm keep this acknowledgement, bound to this controller's
+exact queue. A command to the affected arm, Stop, an unconfirmed submission,
+or unrelated queue history invalidates it. Failed movement never counts as DONE.
 An orderly server shutdown asks a continuous batch to finish after its current
 completed movement or stationary wait instead of waiting indefinitely for another
 cup or free cell. Closing only the browser page does not end the server's run.

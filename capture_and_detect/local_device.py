@@ -4,6 +4,7 @@ import copy
 from contextlib import ExitStack
 from pathlib import Path
 import re
+import stat
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -55,7 +56,7 @@ class LocalDeviceClient:
         if not isinstance(value["robot_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", value["robot_id"]):
             raise ValueError("Invalid local computer robot identity.")
         options = {"conf": .5, "depth_frames": 5, "max_result_age": 30.0,
-                   "inference_timeout": 30.0, "threads": 3, "speed": None, "camera_z": False}
+                   "inference_timeout": 30.0, "threads": 3, "speed": None, "camera_z": True}
         options.update({key: value[key] for key in options if key in value})
         if (not finite_number(options["conf"]) or not 0 < options["conf"] < 1
                 or type(options["threads"]) is not int or not 1 <= options["threads"] <= 32
@@ -73,16 +74,26 @@ class LocalDeviceClient:
             if (not isinstance(runtime, dict) or not {"placing_grid", "output", "calibration"}.issubset(runtime)
                     or set(runtime) - set(paths)):
                 raise ValueError("Local runtime_paths requires placing_grid, output and calibration.")
-            paths.update({key: path(raw, exists=True) for key, raw in runtime.items()})
+            paths.update({key: path(raw, exists=key != "table_reference") for key, raw in runtime.items()})
             if "table_reference" not in runtime:
                 paths["table_reference"] = paths["placing_grid"].with_suffix(".table-reference.json")
         if (not paths["output"].is_dir() or any(not paths[key].is_file()
-                for key in ("placing_grid", "calibration", "table_reference"))):
+                for key in ("placing_grid", "calibration"))):
             raise ValueError("Local computer runtime paths must identify the existing picker state.")
         # Camera processing derives its reference filename from the grid; using
         # a different file in handoff identity would assert the wrong geometry.
         if paths["table_reference"] != paths["placing_grid"].with_suffix(".table-reference.json"):
             raise ValueError("The table reference must be paired with the configured placement grid.")
+        # A profile without a sidecar uses nominal table depth. Only absence is
+        # optional: an unreadable or non-regular existing reference is an error.
+        try:
+            reference_stat = paths["table_reference"].stat()
+        except FileNotFoundError:
+            if paths["table_reference"].is_symlink():
+                raise ValueError("The configured table reference is unavailable.")
+        else:
+            if not stat.S_ISREG(reference_stat.st_mode):
+                raise ValueError("The table reference must be a regular file when present.")
         profile = path(value["controller_profile"]) if "controller_profile" in value else root / "controller-status.json"
         failover_options = {}
         if "failover" in value:

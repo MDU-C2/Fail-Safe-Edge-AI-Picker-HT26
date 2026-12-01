@@ -1,4 +1,4 @@
-"""Offline V4 mask-depth behavior, including sparse and incomplete samples."""
+"""Offline central-mask depth behavior, including sparse and incomplete samples."""
 
 import json
 import unittest
@@ -32,12 +32,12 @@ class CupBaseDepthTests(unittest.TestCase):
         self.calibration.to_robot.assert_called_once_with(0, 0, 800)
         json.dumps(obj, allow_nan=False)
 
-    def test_mask_edge_is_eroded_before_the_positive_depth_median(self):
+    def test_only_central_half_is_used_for_the_positive_depth_median(self):
         self.depth[10:21, 10:21] = 700
         self.assertEqual(float(np.median(self.depth[self.mask])), 800)
         self.assertEqual(self.describe()["z_mm"], 700)
 
-    def test_no_depth_in_eroded_mask_has_no_robot_coordinates(self):
+    def test_no_depth_in_central_mask_has_no_robot_coordinates(self):
         self.depth[10:21, 10:21] = 0
         obj = self.describe()
         for key in ("x_mm", "y_mm", "z_mm", "robot_x_mm", "robot_y_mm", "robot_z_mm"):
@@ -53,7 +53,7 @@ class CupBaseDepthTests(unittest.TestCase):
         self.depth[15, 15] = 800
         self.assertEqual(self.describe()["z_mm"], 800)
 
-    def test_small_thin_and_disconnected_masks_use_v4_erosion_fallback(self):
+    def test_small_thin_and_disconnected_masks_keep_only_their_central_pixels(self):
         for shape in ((1, 1), (2, 2), (3, 3), (4, 4), (1, 25), (25, 2)):
             with self.subTest(shape=shape):
                 self.assertEqual(self.describe(mask=np.ones(shape, bool),
@@ -69,7 +69,7 @@ class CupBaseDepthTests(unittest.TestCase):
         self.assertEqual(obj["z_mm"], 800)
         json.dumps(obj, allow_nan=False)
 
-    def test_every_class_uses_the_same_v4_mask_depth(self):
+    def test_every_class_uses_the_same_central_mask_depth(self):
         self.depth[14:17, 14:17] = 0
         for name in ("CUP", "CUP BASE", "CUP HANDLE"):
             with self.subTest(name=name):

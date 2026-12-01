@@ -210,12 +210,12 @@ def python_factory(args, *, runtime_paths=None, prefer_environment_token=False):
             inference_startup_timeout=90.0, inference_events=None,
             mac_timeout=5.0, pi_timeout=30.0, mac_probe_interval=3.0, mac_recovery_successes=3,
             verification_frames=1, strict_single_verification=True, scan_observations=1,
-            execution_lock_held=True, discover_operator_controls=True,
-            between_cup_check=getattr(args, "device_id", None) == "mac")
+            execution_lock_held=True, discover_operator_controls=True)
+        options.between_cup_check = getattr(args, "between_cup_check", True)
         return hardware_factory(options)(controller)
     factory.metadata = lambda: {"backend": "python", "model": args.model.name,
-                                "workflow": "workspace_between_cups" if getattr(args, "device_id", None) == "mac" else "v4_snapshot",
-                                "per_cup_capture": getattr(args, "device_id", None) == "mac", "depth_frames": args.depth_frames}
+                                "workflow": "workspace_between_cups" if getattr(args, "between_cup_check", True) else "v4_snapshot",
+                                "per_cup_capture": getattr(args, "between_cup_check", True), "depth_frames": args.depth_frames}
     factory.configure_motion = configure_motion
     return factory
 
@@ -269,7 +269,13 @@ def arguments(argv=None):
     parser.add_argument("--inference-timeout", type=float, default=30.0)
     parser.add_argument("--threads", type=int, default=3)
     parser.add_argument("--speed", type=float)
-    parser.add_argument("--camera-z", action="store_true")
+    height = parser.add_mutually_exclusive_group()
+    height.add_argument("--camera-z", dest="camera_z", action="store_true", default=True,
+                        help="Use measured cup-base pick height (default)")
+    height.add_argument("--fixed-z", dest="camera_z", action="store_false",
+                        help="Use the fixed pickup height")
+    parser.add_argument("--between-cup-check", action=argparse.BooleanOptionalAction, default=True,
+                        help="Refresh source cups and placement cells after every cup (default)")
     parser.add_argument("--controller-profile", type=Path,
                         help="Legacy compatibility option; status is read through the gateway")
     args = parser.parse_args(argv)

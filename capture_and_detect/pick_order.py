@@ -7,8 +7,9 @@ Pick order (next_cup)
     the earlier one in the list wins (the most certain detection, see find_cups).
 
 Orientation (grip_angle) and both together (next_cup_and_grip)
-    The two jaws sit on opposite sides of the cup, (cup diameter + margin) / 2 from its centre,
-    along the jaw axis. For every axis angle from -90 to +89 degrees (1 degree steps; the jaws are
+    The requested cup diameter + margin is converted to the measured 75..125 mm jaw gap,
+    including actuator rounding. Unknown diameter keeps the full 125 mm opening. The jaws sit
+    on opposite sides of the cup along that axis. For every angle from -90 to +89 degrees (1 degree steps; the jaws are
     interchangeable, so this covers all 360) the clearance is the smallest gap between a jaw and
     an obstacle:
         other cup:  distance(jaw, other cup's base centre) - other cup's radius - jaw radius
@@ -32,7 +33,7 @@ import math
 CUP_RADIUS_MM = 50.0              # 5 cm around each cup base (neighbour count)
 
 LEFT_DOWN_RZ = 180.0              # rz of LEFT_DOWN in capture_and_detect.py: jaws along robot X
-MAX_MARGIN_MM = 40.0              # full opening = diameter + this (= GRIP_MARGIN in cup_inventory.py)
+MAX_MARGIN_MM = 40.0              # preferred opening = measured diameter + 40 mm; reduce in tight scenes
 MIN_MARGIN_MM = 10.0              # smallest opening tried in a tight spot
 MARGIN_STEP_MM = 5.0
 JAW_RADIUS_MM = 10.0              # a jaw seen from above, as a circle (finger about 20 mm wide) - MEASURE
@@ -40,6 +41,29 @@ TAPER_MM = 10.0                   # other cups are wider at jaw height than at t
 DEFAULT_DIAMETER_MM = 75.0        # when a cup has no measured diameter
 ANGLE_STEP_DEG = 1
 MIN_GAP_MM = 5.0                  # a grip is safe when every gap is at least this
+LEFT_GAP_CLOSED = 75.0            # measured jaw gap at actuator position 0
+LEFT_GRIPPER_MAX_POSITION = 25.0
+LEFT_GAP_PER_POSITION = 2.0
+
+
+def left_gripper_position(aperture):
+    """The actual 0..25 mm actuator command for a requested jaw gap."""
+    if aperture is None:
+        return LEFT_GRIPPER_MAX_POSITION
+    try:
+        valid = (isinstance(aperture, (int, float)) and not isinstance(aperture, bool)
+                 and math.isfinite(aperture))
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("Cup aperture must be a finite width or unknown")
+    return round(min(max((aperture - LEFT_GAP_CLOSED) / LEFT_GAP_PER_POSITION, 0),
+                     LEFT_GRIPPER_MAX_POSITION), 1)
+
+
+def left_gripper_gap(aperture):
+    """Jaw gap after actuator clamping/rounding; unknown diameter fully opens."""
+    return round(LEFT_GAP_CLOSED + LEFT_GAP_PER_POSITION * left_gripper_position(aperture), 1)
 
 
 # ==== pick order ====
@@ -90,9 +114,23 @@ def sort_fewest_neighbours(candidates, cups, radius_mm=CUP_RADIUS_MM):
 
 # ==== orientation ====
 
-def _diameter(cup):
+def _measured_diameter(cup):
     d = cup.get("diameter")
-    return float(d) if d else DEFAULT_DIAMETER_MM
+    try:
+        if isinstance(d, (int, float)) and not isinstance(d, bool) and math.isfinite(d) and d > 0:
+            return float(d)
+    except OverflowError:
+        pass
+    return None
+
+
+def _diameter(cup):
+    return _measured_diameter(cup) or DEFAULT_DIAMETER_MM
+
+
+def _requested_aperture(cup, margin):
+    diameter = _measured_diameter(cup)
+    return round(diameter + margin, 1) if diameter is not None else None
 
 
 def _wall_lines(cup, walls):
@@ -113,8 +151,9 @@ def _wall_lines(cup, walls):
 
 def clearance(cup, cups, angle_deg, margin_mm=MAX_MARGIN_MM, walls=()):
     """Smallest gap (mm) between either jaw and another cup still on the table or a tray edge,
-    with the jaw axis at angle_deg and the jaws open to the cup's diameter + margin_mm."""
-    reach = (_diameter(cup) + margin_mm) / 2 + JAW_RADIUS_MM      # cup centre -> jaw centre
+    using the physically commanded gap, including stroke limits and rounding."""
+    opening = left_gripper_gap(_requested_aperture(cup, margin_mm))
+    reach = opening / 2 + JAW_RADIUS_MM      # cup centre -> jaw centre
     t = math.radians(angle_deg)
     others = [o for o in cups if o is not cup and o["status"] != "placed"]
     lines = _wall_lines(cup, walls)
@@ -141,7 +180,8 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
 
     Returns {"angle", "rz", "clearance", "margin", "safe"}: angle in -90..89 degrees,
     rz = LEFT_DOWN_RZ + angle, clearance in mm at that margin. "safe" is False when no angle
-    clears by MIN_GAP_MM even at MIN_MARGIN_MM; then the values are those of the best (still colliding) angle.
+    clears by MIN_GAP_MM even at MIN_MARGIN_MM, or the actual opening cannot fit the measured
+    cup with MIN_MARGIN_MM; then no pick may use the returned angle/opening.
     preferred_deg: kept when safe (e.g. the handle angle), else the tie-breaker; default 0.
     allowed: (angle, tolerance) from tray.grip_rule - only angles within tolerance of it are
     tried (pins: across the row, edge: parallel to the wall); a preferred angle outside it is
@@ -172,8 +212,11 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
         margin -= MARGIN_STEP_MM
     angle, gap, margin = best
     gap = min(gap, 999.0)                          # nothing around it: no infinity in cups.json
+    diameter = _measured_diameter(cup)
+    opening = left_gripper_gap(_requested_aperture(cup, margin))
+    fits = diameter is None or opening - diameter >= MIN_MARGIN_MM
     return {"angle": float(angle), "rz": round(LEFT_DOWN_RZ + angle, 1),
-            "clearance": round(gap, 1), "margin": margin, "safe": gap >= MIN_GAP_MM}
+            "clearance": round(gap, 1), "margin": margin, "safe": fits and gap >= MIN_GAP_MM}
 
 
 def _preferred(cup):
@@ -196,13 +239,13 @@ def set_web_grips(cups, walls=(), tray=None):
     walls = tuple(walls) + tray_walls(tray)
     on_table = [cup for cup in cups if _on_table(cup)]
     for cup in on_table:
+        cup["neighbour_count"] = web_neighbours(cup, on_table)
         rule = grip_rule(cup, tray)
         allowed = (rule["angle"], rule["tolerance"]) if rule else None
         grip = grip_angle(cup, on_table, walls, _preferred(cup), allowed)
         cup["grip_rule"] = rule["rule"] if rule else None
         cup["rz"] = grip["rz"]
-        if cup.get("diameter"):
-            cup["aperture"] = round(cup["diameter"] + grip["margin"], 1)
+        cup["aperture"] = _requested_aperture(cup, grip["margin"])
         cup["grip_clearance"] = grip["clearance"]
         cup["grip_safe"] = grip["safe"]
 

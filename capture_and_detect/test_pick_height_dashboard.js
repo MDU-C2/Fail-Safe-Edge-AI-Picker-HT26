@@ -51,7 +51,7 @@ test('fixed default reflects server state; camera click includes strict bool and
   assert.equal(page.dom['pick-height-fixed'].attributes['aria-pressed'], 'true', 'accepted is not an applied state');
   page.state.motion.camera_z = true; page.render();
   assert.equal(page.dom['pick-height-camera'].attributes['aria-pressed'], 'true');
-  assert.match(page.dom['pick-height-status'].textContent, /20 mm.*40 mm/);
+  assert.match(page.dom['pick-height-status'].textContent, /30 mm.*40 mm/);
   await page.click('pick-height-fixed');
   assert.equal(page.requests[1].body.camera_z, false);
 });

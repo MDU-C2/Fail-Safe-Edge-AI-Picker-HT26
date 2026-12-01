@@ -5,6 +5,9 @@ import json
 import unittest
 
 from cup_inventory import build_inventory, hover_moves
+from handover_plan import handover_jobs, left_only_jobs
+from queued_robot_client import plan_to_queue_steps
+from pick_order import clearance, grip_angle, left_gripper_gap, set_web_grips
 
 
 def base(identifier=1, *, x=500, y=100, u=100, **extra):
@@ -37,6 +40,63 @@ class GripGeometryTests(unittest.TestCase):
         self.assertEqual((cup["rz"], cup["has_handle"], cup["grip_geometry_error"]), (180, False, None))
         json.dumps(cup, allow_nan=False)
 
+    def test_measured_base_sets_partial_opening_before_approach_in_direct_and_queued_plans(self):
+        # All three execution tiers consume this inventory and shared plan.
+        cup = observe([base()])["cups"][0]
+        self.assertEqual(cup["diameter"], 65.2)
+        self.assertEqual(cup["aperture"], 105.2)
+        place = {"id": 2, "x": 350, "y": -260, "z": 230, "occupied": False}
+        for plan in (handover_jobs(cup, place=place), left_only_jobs(cup)):
+            with self.subTest(dual_arm=any(job["body"]["arm"] == "right" for job in plan)):
+                names = [job["name"] for job in plan]
+                opening = next(job for job in plan if job["name"] == "left_open")
+                self.assertEqual(opening["body"],
+                                 {"arm": "left", "action": "move", "position": 15.1, "wait": True})
+                self.assertLess(names.index("left_open"), names.index("approach_cup"))
+                steps = plan_to_queue_steps(plan)
+                left = [step for step in steps if step["body"]["arm"] == "left"]
+                left_names = [step["name"] for step in left]
+                self.assertLess(left_names.index("left_open"), left_names.index("approach_cup"))
+                queued_opening = next(step for step in left if step["name"] == "left_open")
+                self.assertEqual(queued_opening["body"],
+                                 {"arm": "left", "action": "move", "position": 15.1})
+
+    def test_unknown_diameter_keeps_full_open_before_approach(self):
+        cup = observe([base(diameter_mm=None)])["cups"][0]
+        place = {"id": 2, "x": 350, "y": -260, "z": 230, "occupied": False}
+        for plan in (handover_jobs(cup, place=place), left_only_jobs(cup)):
+            names = [job["name"] for job in plan]
+            self.assertLess(names.index("left_open"), names.index("approach_cup"))
+            opening = next(job["body"] for job in plan if job["name"] == "left_open")
+            self.assertEqual(opening, {"arm": "left", "action": "open", "wait": True})
+
+    def test_unknown_diameter_clearance_uses_full_open_stroke_and_turns_away_from_wall(self):
+        cup = observe([base(diameter_mm=None)])["cups"][0]
+        wall = [((585, 0), (585, 200))]
+        # At full opening the right jaw centre is X=572.5; its 10 mm radius
+        # leaves 2.5 mm to the wall, below the unchanged 5 mm clearance minimum.
+        self.assertEqual(left_gripper_gap(cup["aperture"]), 125.0)
+        self.assertEqual(clearance(cup, [cup], 0, walls=wall), 2.5)
+        grip = grip_angle(cup, [cup], walls=wall)
+        self.assertTrue(grip["safe"])
+        self.assertNotEqual(grip["angle"], 0)
+        set_web_grips([cup], walls=wall)
+        self.assertIsNone(cup["aperture"])
+
+    def test_clearance_uses_clamped_jaw_gap_and_cannot_certify_an_unreachable_opening(self):
+        small = observe([base(diameter_mm=20)])["cups"][0]
+        self.assertEqual(left_gripper_gap(small["aperture"]), 75.0)
+        self.assertEqual(clearance(small, [small], 0, walls=[((550, 0), (550, 200))]), -7.5)
+        large = observe([base(diameter_mm=110)])["cups"][0]
+        self.assertEqual(large["aperture"], 150.0)
+        self.assertEqual(left_gripper_gap(large["aperture"]), 125.0)
+        self.assertEqual(clearance(large, [large], 0, walls=[((585, 0), (585, 200))]), 2.5)
+        self.assertTrue(observe([base(diameter_mm=115)])["cups"][0]["grip_safe"])
+        oversized = observe([base(diameter_mm=115.1)])["cups"][0]
+        self.assertFalse(oversized["grip_safe"])  # Cannot retain the existing 10 mm minimum margin.
+        with self.assertRaisesRegex(ValueError, "safe gripper"):
+            left_only_jobs(oversized)
+
     def test_no_handle_cup_turns_jaws_away_from_a_close_neighbour(self):
         # pick_order.set_web_grips: a cup 100 mm away along X blocks jaws along X (rz 180).
         cups = observe([base(), base(2, x=600, u=200)])["cups"]
@@ -44,8 +104,12 @@ class GripGeometryTests(unittest.TestCase):
             self.assertEqual(cup["rz"], 90)
             self.assertTrue(cup["grip_safe"])
             self.assertEqual(cup["aperture"], 105.2)
+            self.assertEqual(cup["neighbour_count"], 0)  # The 100 mm boundary is exclusive.
         alone = observe([base()])["cups"][0]
         self.assertEqual(alone["rz"], 180)
+        self.assertEqual(alone["neighbour_count"], 0)
+        close = observe([base(), base(2, x=590, u=200)])["cups"]
+        self.assertEqual([cup["neighbour_count"] for cup in close], [1, 1])
 
     def test_invalid_or_missing_diameter_preserves_full_open_fallback(self):
         for diameter in (None, 0, -1, True, "65", float("nan"), float("inf"), 10 ** 1000):

@@ -99,7 +99,7 @@ def test_default_factory_enables_finite_refresh_with_native_worker_exclusion(nat
     assert not (rig.grid.path.parent / "picker-native.lock").exists()
     session, language = factory(rig.controller)
     assert session.verification_frames == 1 and session.strict_single_verification is True
-    assert session.max_result_age == 60 and session.camera_z is False
+    assert session.max_result_age == 60 and session.camera_z is True
     assert session.home_after_cup is False
     assert session.motion_settings()["home_after_cup"] is False
     assert session.between_cup_check is True and session.between_cup_grid_check is True
@@ -124,7 +124,7 @@ def test_default_factory_enables_finite_refresh_with_native_worker_exclusion(nat
     assert metadata["policy"] == {"workflow": "workspace_between_cups", "scan_observations": 1,
         "verification_frames": 0, "per_cup_capture": True, "depth_frames": 5,
         "between_cup_grid_check": True, "continuous_batch": False,
-        "camera_z": False, "confidence_threshold": 0.5}
+        "camera_z": True, "confidence_threshold": 0.5}
     assert metadata["model"]["sha256"] == rig.worker.model.sha256
     assert metadata["camera"] == rig.camera.K
     assert metadata["image_root"] == str(rig.store.folder)
@@ -457,3 +457,13 @@ def test_real_web_controller_publishes_rgb_and_overlay_geometry_from_native_scan
     finally:
         controller.close()
     rig.worker.close.assert_called_once()
+
+
+@pytest.mark.parametrize("camera_z", [False, True])
+def test_native_runtime_preserves_explicit_pick_height(native_rig, camera_z):
+    rig = native_rig
+    rig.args.camera_z = camera_z
+    factory = native_web_factory(rig.args)
+    session, _ = factory(rig.controller)
+    assert session.camera_z is camera_z
+    assert factory.metadata()["policy"]["camera_z"] is camera_z

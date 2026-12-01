@@ -33,6 +33,9 @@ class LocalCoordinator:
     def __getattr__(self, name):
         return lambda *args, **kwargs: getattr(self.store, name)(self.role, *args, **kwargs)
 
+    def inspection_state(self):
+        return self.state()
+
 
 @pytest.fixture
 def rig(tmp_path, gateway, monkeypatch):
@@ -245,7 +248,8 @@ def test_stop_racing_accepted_admission_stops_that_exact_run_without_robot_work(
 
 def test_closed_primary_does_not_admit_a_batch(rig):
     rig.runner.close()
-    assert rig.runner.execute_primary("goto", "preview", [], None) == []
+    with pytest.raises(SelectionError, match="worker is closed"):
+        rig.runner.execute_primary("goto", "preview", [], None)
     assert rig.coordinator.state()["run"] is None
     assert rig.gateway.calls == []
 
@@ -640,6 +644,39 @@ def test_inspected_external_queue_recovery_preserves_successful_shared_history(r
     assert not rig.gateway.submissions
     assert not any(path == "/robot/rapid/stop" for _, path, _ in rig.gateway.calls)
     rig.capture.assert_not_called()
+
+
+def test_completed_other_arm_queue_does_not_skip_inspected_error_recovery(rig):
+    inactive_receipt(rig, move(arm="right"))
+    rig.gateway.arm_status["left"] = {"accepted": False, "message": "ERR move failed"}
+    queue = copy.deepcopy(rig.gateway.queue)
+    head = copy.deepcopy(rig.coordinator.state()["head"])
+    result = rig.session.acknowledge_recovery()
+    assert result["acknowledged_arm_errors"] == ["left"]
+    assert not rig.session.recovery.required() and not rig.session.motion_uncertain
+    assert rig.gateway.queue == queue and rig.coordinator.state()["head"] == head
+    assert not any(method == "DELETE" for method, _, _ in rig.gateway.calls)
+    assert not rig.gateway.submissions
+    assert rig.robot.try_begin_standby(expected_client_id="primary", expected_priority=300)
+    assert rig.robot.wait_for_idle_queue()["state"] == "done"
+
+
+def test_ui_both_home_after_recovery_with_cpp_queue_response(rig):
+    inactive_receipt(rig, home("right"))
+    rig.gateway.arm_status["left"] = {"accepted": False, "message": "ERR move failed"}
+    rig.session.acknowledge_recovery()
+    rig.robot.read_control_status = Mock(return_value={
+        "execution_state": "running", "controller_state": "motoron", "operation_mode": "AUTO"})
+    rig.gateway.queue_reply = "running_snapshot"
+    def complete(queue):
+        for step in queue["steps"]:
+            rig.gateway.arm_status[step["arm"]] = {"accepted": True, "message": "DONE"}
+    rig.gateway.submit_hook = complete
+    rig.gateway.calls.clear()
+    result = rig.session.execute_control("home", "both")
+    assert "complete" in result["message"]
+    assert not rig.session.recovery.required() and not rig.session.motion_uncertain
+    assert [body["steps"][0]["body"]["arm"] for body in rig.gateway.submissions] == ["right", "left"]
 
 
 def test_first_batch_after_recovery_owns_control_before_shared_admission(rig, monkeypatch):
@@ -1109,3 +1146,30 @@ def test_retry_reason_keeps_cause_chain_bounded_and_redacts_bearer_credentials()
     assert result.startswith("QueueNotSubmitted -> CoordinatorUnavailable -> ReadTimeout:")
     assert "synthetic-secret" not in result and "Bearer [redacted]" in result
     assert "\n" not in result and len(result) <= 500
+
+@pytest.mark.parametrize('role', ['secondary', 'tertiary'])
+def test_stale_standby_does_not_block_primary_batch(rig, role):
+    start(rig)
+    rig.runner.role = role
+    rig.runner.coordinator = LocalCoordinator(rig.store, role)
+    rig.session.calibration_id = 'different-calibration'
+    before = rig.coordinator.state()['run']
+    assert rig.runner._run('batch-one') == []
+    assert rig.coordinator.state()['run'] == before
+    assert rig.coordinator.state()['workers'][role]['status'] == 'configuration_mismatch'
+    assert not rig.gateway.submissions
+    rig.capture.assert_not_called()
+    assert not any(path == '/control/acquire' for _, path, _ in rig.gateway.calls)
+
+
+def test_primary_reports_shared_block_instead_of_success(rig, monkeypatch):
+    from queued_robot_client import QueueWaitCancelled
+    def blocked_elsewhere():
+        rig.coordinator.block(rig.runner.run_id, 'Standby calibration differs')
+        raise QueueWaitCancelled('The shared batch is no longer active.')
+    monkeypatch.setattr(rig.robot, 'wait_for_idle_queue', blocked_elsewhere)
+    with pytest.raises(SelectionError, match='Shared batch blocked: Standby calibration differs'):
+        rig.runner.execute_primary('goto', 'frame-10', [], None)
+    assert not rig.gateway.submissions
+    assert rig.coordinator.state()['run']['phase'] == 'blocked'
+    rig.capture.assert_not_called()

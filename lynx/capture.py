@@ -141,20 +141,35 @@ class CaptureService:
                 or not 0 < self.K["width"] <= 1920 or not 0 < self.K["height"] <= 1080):
             raise CameraError("Lynx native perception supports aligned frames up to 1920×1080.")
         self.reference_path = grid.path.with_suffix(".table-reference.json")
-        # The seven-cell profile depends on its verified empty-table reference.
-        # Require it explicitly instead of silently reverting to a new baseline.
-        self.reference_raw = bounded_read(self.reference_path)
-        self.reference = json.loads(self.reference_raw)
-        self._config(grid.snapshot())
+        # Match Python perception: a profile may use the nominal table without
+        # a frozen reference. Pin both presence and absence for this session.
+        self.reference_raw = self._read_reference()
+        self.reference = json.loads(self.reference_raw) if self.reference_raw is not None else None
+        if self.reference_raw is not None and not isinstance(self.reference, dict):
+            raise SelectionError("The empty-table reference must be a JSON object.")
+        snapshot = grid.snapshot()
+        self.profile_identity = _identity(self.calibration, self.K, snapshot["locations"],
+                                          snapshot.get("cell_size_mm", 80.0), self.table_z)
+        self._config(snapshot)
+
+    def _read_reference(self):
+        try:
+            return bounded_read(self.reference_path)
+        except FileNotFoundError:
+            return None
 
     def _check_identity(self):
-        if bounded_read(self.reference_path) != self.reference_raw:
+        if self._read_reference() != self.reference_raw:
             raise SelectionError("Empty-table reference changed. Restart and scan again.")
 
     def _config(self, snapshot):
         cell_size = snapshot.get("cell_size_mm", 80.0)
-        validate_reference(self.reference, calibration=self.calibration, intrinsics=self.K,
-                           locations=snapshot["locations"], cell_size=cell_size, table_z=self.table_z)
+        if _identity(self.calibration, self.K, snapshot["locations"], cell_size,
+                     self.table_z) != self.profile_identity:
+            raise SelectionError("Placement geometry changed. Restart and scan again.")
+        if self.reference is not None:
+            validate_reference(self.reference, calibration=self.calibration, intrinsics=self.K,
+                               locations=snapshot["locations"], cell_size=cell_size, table_z=self.table_z)
         return {"calibration": self.calibration.value, "intrinsics": self.K,
                 "names": list(self.worker.model.names), "grid_snapshot": snapshot,
                 "cell_size_mm": cell_size, "table_z_mm": self.table_z,
@@ -192,7 +207,8 @@ class CaptureService:
         frame["observation_started_monotonic"] = metadata[0]["observation_started_monotonic"]
         if self.depth_frames > 1:
             frame["depth_sampling"] = {
-                "count": len(samples), "method": "mean_of_available_eroded_mask_depths",
+                "count": len(samples), "method": "mean_of_available_central_mask_depths",
+                "core_fraction": 0.5,
                 "sequences": [item["sequence"] for item in metadata],
                 "timestamps": [item["timestamp"] for item in metadata],
                 "grid_evidence": "latest_raw_aligned_frame"}
@@ -245,7 +261,7 @@ class CaptureService:
                                   "inference_ms": result["inference_ms"]})
         self._check_identity()
         # Occupancy can change through reservations; geometry may not change
-        # halfway through a capture. Revalidate against the frozen reference.
+        # halfway through a capture. Revalidate against the pinned profile.
         self._config(self.grid.snapshot())
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f") + "_" + purpose
         images = {kind: str(self.store.folder / f"{kind}_{stamp}.png") for kind in ("rgb", "depth")}
@@ -265,12 +281,13 @@ class CaptureService:
                        {"frame_count": 1, "slots": observations[-1], "applied": False,
                         "released_ids": [], "message": "Verification image only; placement status unchanged."})
         observation["cell_size_mm"] = config["cell_size_mm"]
-        observation["table_reference"] = {
-            "source_capture": self.reference["source"]["capture"],
-            "source_depth_sha256": self.reference["source"]["depth_sha256"],
-            "plane_z_mm": copy.deepcopy(self.reference["plane_z_mm"]),
-            "fit_rms_mm": self.reference["fit"]["rms_mm"],
-            "file_sha256": hashlib.sha256(self.reference_raw).hexdigest()}
+        if self.reference is not None:
+            observation["table_reference"] = {
+                "source_capture": self.reference["source"]["capture"],
+                "source_depth_sha256": self.reference["source"]["depth_sha256"],
+                "plane_z_mm": copy.deepcopy(self.reference["plane_z_mm"]),
+                "fit_rms_mm": self.reference["fit"]["rms_mm"],
+                "file_sha256": hashlib.sha256(self.reference_raw).hexdigest()}
         inventory["placement_observation"] = observation
         inventory["source_presence"] = self._source_presence(result["objects"], snapshot, observations[-1])
         self.store.save_capture(inventory, rgb, depth, result["objects"], self.K, purpose)
