@@ -553,7 +553,8 @@ class WebController:
         fields = {"scan": set(), "start": set(), "stop": set(), "status": set(), "help": set(), "command": {"text"},
                   "select": {"capture_id", "cup_id", "action"}, "batch": {"capture_id"},
                   "confirm": {"capture_id", "cup_id", "action", "token"},
-                  "cancel": set(), "recovery": {"acknowledged"}, "robot_status": set(), "speed": {"speed"},
+                  "cancel": set(), "recovery": {"acknowledged"}, "reset_home": {"acknowledged"},
+                  "robot_status": set(), "speed": {"speed"},
                   "phase_speeds": {"pick_lift", "handover", "flip", "placement"},
                   "device_speeds": {"primary", "secondary", "tertiary"},
                   "pick_height": {"camera_z"},
@@ -600,6 +601,8 @@ class WebController:
         if operation == "cancel" and "token" in payload and (not isinstance(payload["token"], str)
                 or not re.fullmatch(r"[0-9a-f]{8}", payload["token"])):
             raise WebError("Invalid preview token.", 422)
+        if operation == "reset_home" and payload["acknowledged"] is not True:
+            raise WebError("Check that the area around both arms is clear and acknowledge before Reset & home.", 422)
         if operation == "recovery" and payload["acknowledged"] is not True:
             raise WebError("Inspect the robot and explicitly acknowledge recovery first.", 422)
         if operation == "release_locations" and (payload["acknowledged"] is not True
@@ -690,7 +693,7 @@ class WebController:
                 pending = self.language.pending
                 if pending is None or payload["token"] != pending["token"]:
                     raise WebError("This preview changed. Nothing was cancelled.")
-            if self._state["stop_requested"] and operation not in ("recovery", "cancel", "robot_status", "control_cancel", "release_locations"):
+            if self._state["stop_requested"] and operation not in ("recovery", "reset_home", "cancel", "robot_status", "control_cancel", "release_locations"):
                 raise WebError("Software stop is latched. Inspect the robot and acknowledge recovery before a new action.")
             if len(self._request_ids) >= 10000:
                 raise WebError("Request limit reached. Restart the app when the robot is idle.")
@@ -705,6 +708,7 @@ class WebController:
                                   "select": "Checking the selected cup…", "confirm": "Executing the reviewed snapshot selection…",
                                   "batch": "Checking cups and available placement locations…",
                                   "cancel": "Cancelling the proposal…", "recovery": "Recording your acknowledgement…",
+                                  "reset_home": "Resetting RAPID and sending both arms home…",
                                   "robot_status": "Reading controller status…", "speed": "Updating future movement speed…",
                                   "phase_speeds": "Updating future movement phase speeds…",
                                   "device_speeds": "Saving speeds for the next batch…",
@@ -867,6 +871,8 @@ class WebController:
                     self._update(stop_requested=False, stop=None)
                 result = (recovery if isinstance(recovery, dict) else
                           {"message": "Inspection acknowledged. No robot movement sent. Scan again."})
+            elif operation == "reset_home":
+                result = self._reset_home(generation)
             elif operation == "robot_status":
                 result = self.controls.refresh_status()
             elif operation == "speed":
@@ -955,6 +961,31 @@ class WebController:
                 with self._lock:
                     self._normal_busy, self._normal_operation = False, None
                     self._publish_busy()
+
+    def _reset_home(self, generation):
+        """Reset & home button: clear the gateway queue, RAPID reset, both arms home (robot_reset.py),
+        then the same inspected recovery as Unblock failed batch. Moves both arms."""
+        self.language.cancel()
+        if self.mode != "live":
+            return {"message": "Preview mode: Reset & home sent nothing to the robot."}
+        runner = getattr(self.session, "reset_home", None)
+        if not callable(runner):
+            raise SelectionError("Reset & home is not available in this mode. Use gatewayctl.py reset-home.")
+        message = runner()
+        self.event(message)
+        # Clear every pending action: the failed/stopped batch and its recovery block, the
+        # latched stop, any pick or robot-control preview. Placement records stay (next scan rechecks).
+        self.session.acknowledge_recovery()
+        self.session.batch_progress = None
+        self.controls.cancel()
+        with self._lock:
+            self._check_generation(generation)
+            self._proposal_deadline = None
+            self._control_deadline = None
+            self._state["robot_controls"]["proposal"] = None
+            self._update(stop_requested=False, stop=None, proposal=None, error=None)
+        self.session.scan_usable = False
+        return {"message": message + " All pending actions cleared. Scan again before the next pick."}
 
     def close(self):
         with self._lock:

@@ -450,6 +450,10 @@ def hardware_factory(args):
                      between_cup_check=between_cup_check, right_park_pose=right_park_pose,
                      between_cup_grid_check=between_cup_check,
                      continuous_batch=None)
+        if getattr(args, "live", False) and not failover:
+            # Reset & home button (robot_reset.py): queue clear + gatewayctl reset-home. Moves both arms.
+            from robot_reset import reset_and_home
+            session.reset_home = lambda: reset_and_home(api, headers)
         if failover:
             from device_service import read_gateway_token
             from failover_coordinator import CoordinatorClient

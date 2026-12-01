@@ -16,7 +16,7 @@ from placing_grid import validate_place
 # to tool0 (the flange), so calibration offsets must not be added to them.
 CUP_Z_MIN, CUP_Z_MAX = -30, 150
 PICK_Z = 70
-CAMERA_Z_OFFSET = 20
+CAMERA_Z_OFFSET = -30
 CAMERA_Z_FLOOR = 40
 LEFT_LIFT = 35
 LEFT_TOP = 690
