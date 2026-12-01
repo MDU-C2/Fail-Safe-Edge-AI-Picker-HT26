@@ -509,8 +509,8 @@
       : !state?.ready ? "Wait for the selected controller to become ready."
       : state?.devices?.switching ? "Wait for the device switch, then scan and select a cup."
       : state?.busy || posting || stopPosting ? "Wait for the current operation to finish before selecting an action."
-      : needsRecovery() ? "Inspect both arms, confirm they are stationary with empty grippers, then use Unblock failed batch and scan again."
-      : localStopInhibit || state?.stop_requested ? "Stop is latched. Use Unblock failed batch after inspection, then scan again and confirm a new pick."
+      : needsRecovery() ? "Inspect both arms, confirm they are stationary with empty grippers, then choose Unblock only and scan again."
+      : localStopInhibit || state?.stop_requested ? "Stop is latched. Choose Unblock only after inspection, then scan again and confirm a new pick."
       : state?.proposal ? "Review or cancel the current preview before choosing another action."
       : !safeScan() ? "Scan workspace, then select a cup in the image or the detected cups list."
       : !cup ? "Select one cup in the image or the detected cups list. Picking it opens a preview for your confirmation."
@@ -838,7 +838,7 @@
       dom[id].setAttribute("aria-pressed", String(mode === camera));
       dom[id].disabled = !enabled || mode === camera;
     }
-    const description = mode === true ? "Camera depth: cup-base height + 20 mm, with a 40 mm minimum."
+    const description = mode === true ? "Camera depth uses the cup-base height minus 30 mm, with a 40 mm minimum."
       : mode === false ? "Fixed height: 70 mm for every cup." : "Pickup height is unavailable.";
     text("pick-height-status", !supported ? "Update this device to change pickup height."
       : `${description} ${enabled ? "Choose before starting. Changing it cancels pending previews; applies until restart." : "Finish the batch and clear any Stop or recovery to change it."}`);
@@ -978,7 +978,7 @@
     text("robot-controller-state", snapshot?.controller_state ? humanize(snapshot.controller_state) : "Not read");
     text("robot-operation-mode", snapshot?.operation_mode ? humanize(snapshot.operation_mode) : "Not read");
     text("robot-status-time", snapshot ? `${state?.mode === "demo" ? "Demo snapshot" : state?.mode === "dry_run" ? "Dry-run snapshot" : "Read from controller"}${snapshot.read_at ? ` · ${clockText(snapshot.read_at)}` : ""}. Refresh before recovery; this is not a continuous safety monitor.` : "Refresh to read the robot controller.");
-    const inhibit = !connected ? "Reconnect to the app before using robot controls. Displayed status may be stale." : needsRecovery() ? "Inspect both arms and confirm they are stationary with empty grippers, then use Unblock failed batch. Resolve controller faults on the FlexPendant first. Scan again and confirm a new batch after recovery." : localStopInhibit || state?.stop_requested ? "Stop is latched. New robot actions remain blocked until recovery is acknowledged." : state?.busy || posting ? "One action is in progress. Robot controls will be available when it finishes." : state?.mode !== "live" ? "Preview mode: these controls will not send physical robot commands." : "";
+    const inhibit = !connected ? "Reconnect to the app before using robot controls. Displayed status may be stale." : needsRecovery() ? "Inspect both arms and confirm they are stationary with empty grippers, then choose Unblock only. Resolve controller faults on the FlexPendant first. Scan again and confirm a new batch after recovery." : localStopInhibit || state?.stop_requested ? "Stop is latched. New robot actions remain blocked until recovery is acknowledged." : state?.busy || posting ? "One action is in progress. Robot controls will be available when it finishes." : state?.mode !== "live" ? "Preview mode: these controls will not send physical robot commands." : "";
     text("robot-control-inhibit", inhibit);
     hide("robot-control-inhibit", !inhibit);
     hide("robot-control-proposal", !proposal || localStopInhibit || state?.stop_requested);
@@ -1062,7 +1062,7 @@
       description = `${unpickable ? "Cups are still detected, so the arms stay clear while the camera looks for a pickable cup." : "Pick all is still active."} The camera keeps refreshing; picking resumes automatically when a pickable source cup and a clear grid cell are available. Stop ends the run.`;
     }
     else if (busy) { title = progress?.step ? humanize(progress.step) : humanize(state.operation || "Processing request"); description = state.mode === "live" ? "Follow the controller status. Use physical safety controls if needed." : "Processing locally. No physical movement is enabled."; }
-    else if (needsRecovery()) { title = "Failed batch needs inspection"; description = "Inspect both arms, confirm they are stationary with empty grippers, then use Unblock failed batch. Scan again before starting a new batch."; }
+    else if (needsRecovery()) { title = "Failed batch needs inspection"; description = "Inspect both arms, confirm they are stationary with empty grippers, then choose Unblock only. Scan again before starting a new batch."; }
     else if (state.robot_controls?.proposal) { title = "Review the robot control action"; description = "Inspect both arms and the held cup, then confirm the preview in Robot controls. Nothing has been sent to the robot yet."; }
     else if (state.proposal) { title = "Waiting for your confirmation"; description = `Review the action for ${state.proposal.action === "goto_all" ? state.proposal.dynamic_batch ? "all current workspace cups, including changes during the run" : `cups ${(state.proposal.cup_ids || []).join(", ")}` : `cup ${state.proposal.cup_id}`}. No movement has been requested yet.`; }
     else if (state.error) { title = "Request blocked or interrupted"; description = asMessage(state.error); }
@@ -1145,6 +1145,15 @@
     dom["cancel-button"].disabled = !canAct || !pending;
     dom["recovery-button"].disabled = !idle() || Boolean(state?.stop_in_flight) || !dom["recovery-ack"].checked || !needsRecovery();
     dom["recovery-ack"].disabled = !idle() || Boolean(state?.stop_in_flight);
+    const liveReset = state?.mode === "live" && !state?.read_only;
+    const resetAvailable = liveReset && state.reset_home_available === true;
+    const resetReady = resetAvailable && idle() && !state.stop_in_flight;
+    hide("reset-panel", !liveReset);
+    hide("reset-unavailable", resetAvailable);
+    text("reset-unavailable", "This picker does not provide Reset & home. Use Unblock only for a failed batch.");
+    if (!resetReady) dom["reset-ack"].checked = false;
+    dom["reset-ack"].disabled = !resetReady;
+    dom["reset-button"].disabled = !resetReady || !dom["reset-ack"].checked;
     const recoveryError = needsRecovery() ? asMessage(transientError || state?.error) : "";
     text("recovery-error", recoveryError ? `Recovery is still blocked: ${recoveryError}` : "");
     hide("recovery-error", !recoveryError);
@@ -1251,7 +1260,7 @@
     } : null;
     // Poll timestamps and labels are not inspection evidence. A changed
     // queue, control owner, or availability always requires a fresh check.
-    if (JSON.stringify(gatewayRecovery) !== before) dom["recovery-ack"].checked = false;
+    if (JSON.stringify(gatewayRecovery) !== before) dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
     if (state) render();
   }
 
@@ -1259,7 +1268,7 @@
     // Busy/message updates do not change the inspection, but ownership,
     // recovery, Stop, and motion evidence must invalidate acknowledgement.
     const recoveryContext = (snapshot) => JSON.stringify([snapshot?.instance_id, snapshot?.device_epoch,
-      snapshot?.recovery_required, snapshot?.stop_requested,
+      snapshot?.devices?.active_id, snapshot?.pose_clock_id, snapshot?.recovery_required, snapshot?.stop_requested,
       snapshot?.stop_in_flight, snapshot?.stop, snapshot?.progress]);
     const number = ++pollNumber;
     const controller = new AbortController();
@@ -1299,13 +1308,13 @@
         speedDirty = false;
         deviceSpeedDirty = false;
         phaseSpeedDirty = false;
-        dom["recovery-ack"].checked = false;
+        dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
         dom["robot-control-ack"].checked = false;
         transientError = expectedDeviceTransition ? "" : incoming.instance_id !== state.instance_id
           ? "The controller restarted. Review its current state and scan again before selecting a cup."
           : "The active device changed. Scan again before selecting a cup.";
       }
-      if (recoveryContext(state) !== recoveryContext(incoming)) dom["recovery-ack"].checked = false;
+      if (recoveryContext(state) !== recoveryContext(incoming)) dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
       if (state?.robot_controls?.proposal?.token !== incoming.robot_controls?.proposal?.token) {
         dom["robot-control-ack"].checked = false;
         if (incoming.robot_controls?.proposal) dom["robot-controls-panel"].open = true;
@@ -1325,7 +1334,7 @@
       if (number < appliedPoll) return;
       appliedPoll = number;
       connected = false;
-      dom["recovery-ack"].checked = false;
+      dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
       if (releaseReview) cancelReleaseReview("Connection lost. Review the current placement locations after reconnecting.");
       if (!state) transientError = "Could not reach the local controller. Keep the web app process running and this page will reconnect.";
       render();
@@ -1349,9 +1358,11 @@
     }
     const stopping = path === "/api/stop";
     const adminMutation = ["/api/pick-height", "/api/speed", "/api/device_speeds", "/api/phase_speeds", "/api/control_preview", "/api/control_confirm", "/api/control_cancel", "/api/save_cup", "/api/pick_saved", "/api/forget_cup"].includes(path);
-    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : ["/api/recovery", "/api/robot_status"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
+    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : ["/api/recovery", "/api/robot_status", "/api/reset_home"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
     if (needsRecovery() && ["/api/start", "/api/batch", "/api/select", "/api/confirm", "/api/command"].includes(path)) return;
     if (path === "/api/recovery" && (state?.stop_in_flight || !needsRecovery() || !dom["recovery-ack"].checked || payload.acknowledged !== true)) return;
+    if (path === "/api/reset_home" && (state?.mode !== "live" || state.reset_home_available !== true
+        || state.stop_in_flight || !dom["reset-ack"].checked || payload.acknowledged !== true)) return;
     if (!permitted || !state?.csrf_token || !robotRequestSupported(path, payload)) return;
     const deviceEpoch = state.device_epoch;
     const ownerContext = state.devices ? { _device_id: state.devices.active_id, _device_epoch: deviceEpoch } : {};
@@ -1371,12 +1382,12 @@
       window.dispatchEvent?.(new CustomEvent("assistant-local-stop"));
       proposalDeadline = 0;
       controlDeadline = 0;
-      dom["recovery-ack"].checked = false;
+      dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
       dom["robot-control-ack"].checked = false;
     } else posting = true;
     // Each explicit recovery attempt consumes the inspection acknowledgement.
     // A rejection or unknown result must never silently retry the same approval.
-    if (path === "/api/recovery") dom["recovery-ack"].checked = false;
+    if (path === "/api/reset_home" || path === "/api/recovery") dom["reset-ack"].checked = dom["recovery-ack"].checked = false;
     transientError = "";
     render();
     const controller = new AbortController();
@@ -1501,6 +1512,10 @@
   });
   dom["cancel-button"].addEventListener("click", () => { if (!dom["cancel-button"].disabled) post("/api/cancel"); });
   dom["recovery-ack"].addEventListener("change", renderControls);
+  dom["reset-ack"].addEventListener("change", renderControls);
+  dom["reset-button"].addEventListener("click", () => {
+    if (!dom["reset-button"].disabled && dom["reset-ack"].checked) post("/api/reset_home", { acknowledged: true });
+  });
   dom["recovery-button"].addEventListener("click", () => {
     if (!dom["recovery-button"].disabled) post("/api/recovery", { acknowledged: true });
   });

@@ -142,7 +142,7 @@ def test_height_change_cancels_both_previews_and_requires_new_pick_confirmation(
     fresh = wait_idle(ui.controller)
     assert fresh["error"] is None
     assert fresh["proposal"]["camera_z"] is True
-    assert "base plus 20 mm" in fresh["proposal"]["description"]
+    assert "base minus 30 mm" in fresh["proposal"]["description"]
     assert "40 mm minimum" in fresh["proposal"]["description"]
     assert fresh["proposal"]["token"] != old["token"]
     assert len(ui.fixture.captures) == 1

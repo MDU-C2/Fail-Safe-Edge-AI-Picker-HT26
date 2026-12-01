@@ -22,6 +22,7 @@ function snapshot(overrides = {}) {
 function dashboard() {
   const dom = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, {
     textContent: "", value: "", hidden: false, disabled: false, checked: false,
+    addEventListener(event, listener) { this[event] = listener; },
     replaceChildren() {}, removeAttribute() {}, classList: { toggle() {} },
   }]));
   const requests = [];
@@ -56,6 +57,7 @@ function dashboard() {
   vm.runInContext(section("  const cups =", "  const selectedIds =")
     + section("  function updateCountdown()", "  function renderActivity()")
     + section("  function renderControls()", "  async function showQuick(")
+    + section('  dom["recovery-ack"].addEventListener', '  dom["robot-speed-input"].addEventListener')
     + "\nglobalThis.refresh = readState; globalThis.send = post;", context);
   context.render();
   return { dom, context, requests,
@@ -138,7 +140,7 @@ test("an explicit idle acknowledgement sends one local recovery request", async 
 });
 
 test("unblocking is named clearly and explains the new-batch boundary", () => {
-  assert.match(html, /id="recovery-button"[^>]*>Unblock failed batch<\/button>/);
+  assert.match(html, /id="recovery-button"[^>]*>Unblock only \(no movement\)<\/button>/);
   assert.match(html, /Recovery sends no movement and does not resume the interrupted pick/);
   assert.match(html, /Scan again, then start and confirm a new batch/);
   assert.match(html, /id="robot-local-recovery-button"[^>]*>Review blocked workflow<\/button>/);
@@ -292,4 +294,55 @@ test("same-owner terminal queue replacement requires a new inspection acknowledg
   assert.equal(page.dom["recovery-button"].disabled, true);
   await page.context.send("/api/recovery", { acknowledged: true });
   assert.deepEqual(page.requests, []);
+});
+
+test("the coordinated Mac shows why reset is disabled and offers one no-motion recovery", async () => {
+  const page = dashboard();
+  await page.update(snapshot({ devices: { active_id: "mac" }, reset_home_available: false }));
+  assert.equal(page.dom["reset-panel"].hidden, false);
+  assert.equal(page.dom["reset-unavailable"].hidden, false);
+  assert.equal(page.dom["reset-ack"].disabled, true);
+  assert.equal(page.dom["reset-button"].disabled, true);
+  assert.equal(page.dom["recovery-panel"].hidden, false);
+  assert.equal(page.dom["reset-unblock-button"], undefined);
+  page.dom["reset-ack"].checked = true;
+  await page.context.send("/api/reset_home", { acknowledged: true });
+  assert.equal(page.requests.length, 0);
+  page.acknowledge();
+  page.dom["recovery-button"].click();
+  assert.deepEqual(page.requests.map(({ url }) => url), ["/api/recovery"]);
+});
+
+test("live reset requires the selected worker capability and a fresh motion acknowledgement", async () => {
+  const ready = snapshot({ devices: { active_id: "mac" }, pose_clock_id: "workerA", reset_home_available: true });
+  const page = dashboard();
+  await page.update(ready);
+  assert.equal(page.dom["reset-unavailable"].hidden, true);
+  page.acknowledge();
+  await page.context.send("/api/reset_home", { acknowledged: true });
+  assert.equal(page.requests.length, 0, "a no-motion inspection cannot authorize homing");
+  for (const change of [{ mode: "dry_run" }, { reset_home_available: false }, { stop_requested: true },
+    { stop_in_flight: true }, { busy: true, operation: "scan" }, { device_epoch: "changed" },
+    { pose_clock_id: "workerB" }, { progress: { completed: 3 } }]) {
+    page.dom["reset-ack"].checked = true;
+    await page.update({ ...ready, ...change });
+    assert.equal(page.dom["reset-ack"].checked, false);
+    await page.update(ready);
+  }
+  page.dom["reset-ack"].checked = true;
+  page.gateway({ status: "idle", queue: { state: "failed", fingerprint: "other" } });
+  assert.equal(page.dom["reset-ack"].checked, false);
+  page.dom["reset-ack"].checked = true;
+  await page.update(new Error("offline"));
+  assert.equal(page.dom["reset-ack"].checked, false);
+  await page.update(ready);
+  page.dom["reset-ack"].checked = true;
+  await page.update({ ...ready, revision: 42 });
+  assert.equal(page.dom["reset-ack"].checked, true);
+  await page.context.send("/api/reset_home", { acknowledged: false });
+  assert.equal(page.requests.length, 0);
+  page.dom["reset-button"].click();
+  assert.equal(page.dom["reset-ack"].checked, false);
+  assert.deepEqual(page.requests, [{ url: "/api/reset_home", body: { acknowledged: true,
+    _device_id: "mac", _device_epoch: "device-1", request_id: "request-1" } }]);
 });

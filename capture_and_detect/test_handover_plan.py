@@ -112,7 +112,7 @@ class HandoverPlanTests(unittest.TestCase):
         jobs = {job["name"]: job for job in handover_jobs(cup, place=self.place, camera_z=True)}
         approach = jobs["approach_cup"]["body"]["points"]
         self.assertEqual([p["rz"] for p in approach], [180, 145, 145])
-        self.assertEqual([p["z"] for p in approach], [450, 450, 245])
+        self.assertEqual([p["z"] for p in approach], [450, 450, 195])
         lift = jobs["left_handover"]["body"]["points"]
         self.assertEqual([p["rz"] for p in lift], [145, 180])
         self.assertEqual(jobs["left_open"]["body"],
