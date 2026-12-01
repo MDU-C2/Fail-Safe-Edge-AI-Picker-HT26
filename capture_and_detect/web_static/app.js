@@ -1145,6 +1145,12 @@
     dom["cancel-button"].disabled = !canAct || !pending;
     dom["recovery-button"].disabled = !idle() || Boolean(state?.stop_in_flight) || !dom["recovery-ack"].checked || !needsRecovery();
     dom["recovery-ack"].disabled = !idle() || Boolean(state?.stop_in_flight);
+    // Reset & home (robot_reset.py): live mode only, any time the app is idle, also when stuck.
+    hide("reset-panel", state?.mode !== "live" || Boolean(state?.read_only));
+    dom["reset-ack"].disabled = !idle() || Boolean(state?.stop_in_flight);
+    dom["reset-button"].disabled = !idle() || Boolean(state?.stop_in_flight) || !dom["reset-ack"].checked;
+    hide("reset-unblock-button", !needsRecovery());
+    dom["reset-unblock-button"].disabled = dom["reset-button"].disabled || !needsRecovery();
     const recoveryError = needsRecovery() ? asMessage(transientError || state?.error) : "";
     text("recovery-error", recoveryError ? `Recovery is still blocked: ${recoveryError}` : "");
     hide("recovery-error", !recoveryError);
@@ -1235,7 +1241,8 @@
     renderSelection();
     renderPlacements();
     renderProposal();
-    hide("recovery-panel", !needsRecovery());
+    // Live mode: the Reset & home panel replaces this box (it has an "Unblock only" button too).
+    hide("recovery-panel", !needsRecovery() || state?.mode === "live");
     renderActivity();
     renderControls();
     renderNavigation();
@@ -1349,9 +1356,9 @@
     }
     const stopping = path === "/api/stop";
     const adminMutation = ["/api/pick-height", "/api/speed", "/api/device_speeds", "/api/phase_speeds", "/api/control_preview", "/api/control_confirm", "/api/control_cancel", "/api/save_cup", "/api/pick_saved", "/api/forget_cup"].includes(path);
-    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : ["/api/recovery", "/api/robot_status"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
+    const permitted = stopping ? canStop() : path === "/api/device_select" ? deviceSwitchAllowed(payload.device_id) : path === "/api/release_locations" ? releaseActionable() : ["/api/recovery", "/api/robot_status", "/api/reset_home"].includes(path) ? idle() : adminMutation ? controlActionable() : actionable();
     if (needsRecovery() && ["/api/start", "/api/batch", "/api/select", "/api/confirm", "/api/command"].includes(path)) return;
-    if (path === "/api/recovery" && (state?.stop_in_flight || !needsRecovery() || !dom["recovery-ack"].checked || payload.acknowledged !== true)) return;
+    if (path === "/api/recovery" && (state?.stop_in_flight || !needsRecovery() || !(dom["recovery-ack"].checked || dom["reset-ack"].checked) || payload.acknowledged !== true)) return;
     if (!permitted || !state?.csrf_token || !robotRequestSupported(path, payload)) return;
     const deviceEpoch = state.device_epoch;
     const ownerContext = state.devices ? { _device_id: state.devices.active_id, _device_epoch: deviceEpoch } : {};
@@ -1377,6 +1384,7 @@
     // Each explicit recovery attempt consumes the inspection acknowledgement.
     // A rejection or unknown result must never silently retry the same approval.
     if (path === "/api/recovery") dom["recovery-ack"].checked = false;
+    if (path === "/api/reset_home" || path === "/api/recovery") dom["reset-ack"].checked = false;
     transientError = "";
     render();
     const controller = new AbortController();
@@ -1501,6 +1509,13 @@
   });
   dom["cancel-button"].addEventListener("click", () => { if (!dom["cancel-button"].disabled) post("/api/cancel"); });
   dom["recovery-ack"].addEventListener("change", renderControls);
+  dom["reset-ack"].addEventListener("change", renderControls);
+  dom["reset-button"].addEventListener("click", () => {
+    if (!dom["reset-button"].disabled && dom["reset-ack"].checked) post("/api/reset_home", { acknowledged: true });
+  });
+  dom["reset-unblock-button"].addEventListener("click", () => {
+    if (!dom["reset-unblock-button"].disabled && dom["reset-ack"].checked) post("/api/recovery", { acknowledged: true });
+  });
   dom["recovery-button"].addEventListener("click", () => {
     if (!dom["recovery-button"].disabled) post("/api/recovery", { acknowledged: true });
   });
@@ -1561,8 +1576,8 @@
   }));
   dom["robot-local-recovery-button"].addEventListener("click", () => {
     if (dom["robot-local-recovery-button"].disabled) return;
-    dom["recovery-panel"].scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
-    dom["recovery-ack"].focus({ preventScroll: true });
+    dom[state?.mode === "live" ? "reset-panel" : "recovery-panel"].scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
+    dom[state?.mode === "live" ? "reset-ack" : "recovery-ack"].focus({ preventScroll: true });
   });
   dom["robot-control-ack"].addEventListener("change", updateControlCountdown);
   dom["robot-control-confirm"].addEventListener("click", () => {
