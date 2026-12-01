@@ -7,7 +7,6 @@ import hmac
 import json
 import math
 from pathlib import Path
-import platform
 import re
 import tempfile
 import time
@@ -428,7 +427,8 @@ def hardware_factory(args):
         def save(inventory):
             store.save(inventory)
             controller.publish_session()
-        between_cup_check = failover or getattr(args, "between_cup_check", platform.system() == "Darwin")
+        # Rescan after every placed cup (new/moved cups are picked too). Default on (was Mac only).
+        between_cup_check = failover or getattr(args, "between_cup_check", True)
         right_park_pose = None
         if failover:
             from handover_plan import right_camera_park_pose
@@ -512,6 +512,10 @@ def main(argv=None):
     parser.add_argument("--right-park", action=argparse.BooleanOptionalAction, default=True,
                         help="after each cup, move the right arm to the camera-clear waiting position in "
                              "<placing-grid>.right-park.json when that file exists (default: on)")
+    parser.add_argument("--between-cup-check", action=argparse.BooleanOptionalAction, default=True,
+                        help="after each placed cup, park the right arm, take a new image and pick the next cup "
+                             "from the current scene, incl. new or moved cups (default: on; --no-between-cup-check "
+                             "picks the whole batch from one scan)")
     parser.add_argument("--placing-grid", default=str(HERE / "placing_grid_outside_tray.json"),
                         help="Placement JSON shared with terminal mode; occupancy is preserved")
     parser.add_argument("--grid-table-z", type=float, default=0.0, help="Physical robot Z of the table in mm (default 0)")
