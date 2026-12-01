@@ -23,12 +23,13 @@ function dashboard() {
   const dom = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, {
     textContent: "", value: "", hidden: false, disabled: false, checked: false,
     addEventListener(event, listener) { this[event] = listener; },
+    querySelector() { return { textContent: "" }; },
     replaceChildren() {}, removeAttribute() {}, classList: { toggle() {} },
   }]));
   const requests = [];
   const context = vm.createContext({
     dom, state: snapshot(), connected: true, posting: false, stopPosting: false, quickPosting: false,
-    localStopInhibit: false, selectedId: null, selectedCapture: null, releaseReview: null,
+    activeWorkspaceTab: "robot", localStopInhibit: false, selectedId: null, selectedCapture: null, releaseReview: null,
     pollNumber: 0, appliedPoll: 0, transientError: "", quickGeneration: 0,
     imageCapture: null, imageLoaded: false, cardsKey: "", placementsKey: "", savedCupsKey: "", saveSelectionKey: "",
     proposalDeadline: 0, controlDeadline: 0, speedDirty: false, deviceSpeedDirty: false, phaseSpeedDirty: false,
@@ -39,7 +40,10 @@ function dashboard() {
     cancelReleaseReview() {}, deviceSwitchAllowed: () => false,
     AbortController, setTimeout: () => 1, clearTimeout() {},
     performance: { now: () => 1000 }, crypto: { randomUUID: () => "request-1" },
-    window: { dispatchEvent() {} }, CustomEvent: class {},
+    window: { dispatchEvent() {}, confirm(message) {
+      context.confirmations = [...(context.confirmations || []), message];
+      return context.confirmReset === true;
+    } }, CustomEvent: class {},
     fetch: async (url, options) => {
       if (options.method === "POST") {
         requests.push({ url, body: JSON.parse(options.body) });
@@ -137,6 +141,46 @@ test("an explicit idle acknowledgement sends one local recovery request", async 
   assert.deepEqual(page.requests, [{ url: "/api/recovery", body: { acknowledged: true, request_id: "request-1" } }]);
   assert.equal(page.dom["recovery-ack"].checked, false);
   assert.equal(page.dom["recovery-button"].disabled, true);
+});
+
+test("an accepted recovery shows progress, reports a coordinator failure and clears only after a successful retry and gateway readback", async () => {
+  const page = dashboard();
+  const panel = page.dom["recovery-panel"], status = page.dom["recovery-error"];
+  const failedQueue = { status: "idle", queue: { state: "failed", owner: "primary" } };
+  page.gateway(failedQueue);
+  await page.update(snapshot({ error: "Previous pick failed" }));
+  page.acknowledge();
+  const checking = snapshot({ busy: true, operation: "recovery", error: "Previous pick failed" });
+  page.context.incoming = checking;
+  const first = page.context.send("/api/recovery", { acknowledged: true });
+  assert.match(status.textContent, /Waiting for the controller/);
+  await first;
+  await page.update(checking);
+  assert.equal(panel.hidden, false);
+  assert.equal(page.dom["recovery-button"].disabled, true);
+  assert.doesNotMatch(status.textContent, /Previous pick failed/);
+  await page.update(snapshot({ error: "Coordinator state unavailable" }));
+  assert.match(status.textContent, /Coordinator state unavailable/);
+  assert.equal(page.requests.length, 1);
+  await page.context.send("/api/recovery", { acknowledged: true });
+  assert.equal(page.requests.length, 1, "The failed attempt consumed its acknowledgement");
+
+  page.acknowledge();
+  page.context.incoming = { ...checking, error: "Coordinator state unavailable" };
+  await page.context.send("/api/recovery", { acknowledged: true });
+  assert.match(status.textContent, /Waiting for the controller/);
+  assert.doesNotMatch(status.textContent, /unavailable/);
+  page.gateway({ status: "active", client_id: "primary" });
+  await page.update({ ...checking, recovery_required: false, error: null });
+  assert.equal(panel.hidden, false, "The worker is still completing recovery");
+  page.gateway(failedQueue);
+  await page.update(snapshot({ recovery_required: false, progress: null, error: null }));
+  assert.equal(panel.hidden, false);
+  assert.match(status.textContent, /gateway report shows a failed queue/);
+  page.gateway({ status: "idle", queue: { state: "idle" } });
+  assert.equal(panel.hidden, true);
+  assert.equal(status.textContent, "");
+  assert.equal(page.requests.length, 2);
 });
 
 test("unblocking is named clearly and explains the new-batch boundary", () => {
@@ -299,13 +343,11 @@ test("same-owner terminal queue replacement requires a new inspection acknowledg
 test("the coordinated Mac shows why reset is disabled and offers one no-motion recovery", async () => {
   const page = dashboard();
   await page.update(snapshot({ devices: { active_id: "mac" }, reset_home_available: false }));
-  assert.equal(page.dom["reset-panel"].hidden, false);
+  assert.equal(page.dom["reset-button"].hidden, false);
   assert.equal(page.dom["reset-unavailable"].hidden, false);
-  assert.equal(page.dom["reset-ack"].disabled, true);
   assert.equal(page.dom["reset-button"].disabled, true);
   assert.equal(page.dom["recovery-panel"].hidden, false);
   assert.equal(page.dom["reset-unblock-button"], undefined);
-  page.dom["reset-ack"].checked = true;
   await page.context.send("/api/reset_home", { acknowledged: true });
   assert.equal(page.requests.length, 0);
   page.acknowledge();
@@ -313,7 +355,7 @@ test("the coordinated Mac shows why reset is disabled and offers one no-motion r
   assert.deepEqual(page.requests.map(({ url }) => url), ["/api/recovery"]);
 });
 
-test("live reset requires the selected worker capability and a fresh motion acknowledgement", async () => {
+test("header reset requires selected-worker capability and a fresh motion confirmation", async () => {
   const ready = snapshot({ devices: { active_id: "mac" }, pose_clock_id: "workerA", reset_home_available: true });
   const page = dashboard();
   await page.update(ready);
@@ -321,28 +363,27 @@ test("live reset requires the selected worker capability and a fresh motion ackn
   page.acknowledge();
   await page.context.send("/api/reset_home", { acknowledged: true });
   assert.equal(page.requests.length, 0, "a no-motion inspection cannot authorize homing");
-  for (const change of [{ mode: "dry_run" }, { reset_home_available: false }, { stop_requested: true },
-    { stop_in_flight: true }, { busy: true, operation: "scan" }, { device_epoch: "changed" },
-    { pose_clock_id: "workerB" }, { progress: { completed: 3 } }]) {
-    page.dom["reset-ack"].checked = true;
+  for (const change of [{ mode: "dry_run" }, { read_only: true }, { reset_home_available: false },
+    { stop_in_flight: true }, { busy: true, operation: "scan" }, { devices: { switching: true } }]) {
     await page.update({ ...ready, ...change });
-    assert.equal(page.dom["reset-ack"].checked, false);
+    assert.equal(page.dom["reset-button"].disabled, true);
+    page.dom["reset-button"].click();
+    assert.equal(page.requests.length, 0);
     await page.update(ready);
   }
-  page.dom["reset-ack"].checked = true;
-  page.gateway({ status: "idle", queue: { state: "failed", fingerprint: "other" } });
-  assert.equal(page.dom["reset-ack"].checked, false);
-  page.dom["reset-ack"].checked = true;
   await page.update(new Error("offline"));
-  assert.equal(page.dom["reset-ack"].checked, false);
-  await page.update(ready);
-  page.dom["reset-ack"].checked = true;
-  await page.update({ ...ready, revision: 42 });
-  assert.equal(page.dom["reset-ack"].checked, true);
-  await page.context.send("/api/reset_home", { acknowledged: false });
-  assert.equal(page.requests.length, 0);
+  assert.equal(page.dom["reset-button"].disabled, true);
   page.dom["reset-button"].click();
-  assert.equal(page.dom["reset-ack"].checked, false);
+  assert.equal(page.requests.length, 0);
+  await page.update(ready);
+  page.dom["reset-button"].click();
+  assert.equal(page.requests.length, 0, "declining the confirmation sends nothing");
+  assert.equal(page.context.confirmations.length, 1);
+  assert.match(page.context.confirmations[0], /BOTH ARMS HOME/);
+  page.context.confirmReset = true;
+  page.dom["reset-button"].click();
+  assert.equal(page.dom["recovery-ack"].checked, false);
   assert.deepEqual(page.requests, [{ url: "/api/reset_home", body: { acknowledged: true,
     _device_id: "mac", _device_epoch: "device-1", request_id: "request-1" } }]);
+  assert.equal(page.context.confirmations.length, 2);
 });

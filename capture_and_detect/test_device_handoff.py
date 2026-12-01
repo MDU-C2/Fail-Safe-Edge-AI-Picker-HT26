@@ -637,6 +637,24 @@ class HandoffStoreTests(unittest.TestCase):
         self.assertFalse(before["grid"]["locations"][0]["occupied"])
         self.assertFalse(self.target.pending.exists())
 
+    def test_nominal_table_profile_requires_matching_absence_on_both_devices(self):
+        self.source.table_reference_path.unlink()
+        bundle = self.source.export(self.session)
+        self.assertIsNone(bundle["identity"]["table_reference"])
+        original_grid = self.target.grid.path.read_bytes()
+        with self.assertRaises(WebError):
+            self.target.install(bundle)
+        self.assertEqual(self.target.grid.path.read_bytes(), original_grid)
+        self.target.table_reference_path.unlink()
+        self.target.install(bundle)
+        self.assertEqual(self.target.grid._read(), bundle["grid"])
+
+    def test_reference_read_error_is_not_treated_as_an_absent_reference(self):
+        from unittest.mock import patch
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("unreadable")):
+            with self.assertRaises(PermissionError):
+                self.source.identity()
+
     def test_export_rejects_reservations_recovery_and_partial_handoff(self):
         original = self.source.grid._read()
         for kind in ("reserved", "recovery", "pending"):

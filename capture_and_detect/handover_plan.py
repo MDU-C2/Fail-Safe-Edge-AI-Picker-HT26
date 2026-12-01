@@ -10,6 +10,7 @@ from cup_inventory import (
     _motion_flange_problem, finite_number, normalize_offset, position_problem,
 )
 from placing_grid import validate_place
+from pick_order import LEFT_GAP_CLOSED, left_gripper_position as _left_gripper_position
 
 # Preserve the table and handover geometry from the original detection program.
 # Pick/travel heights refer to the left gripper TCP. All fixed poses below refer
@@ -38,7 +39,6 @@ LEFT_HOME_Y = 400
 # the next cup: sideways to the left (+y) at the handover height (the same side move
 # its home routine uses). Tune it so the arm is not in the camera image.
 LEFT_PARK = (HANDOVER_X, LEFT_HOME_Y, LEFT_TOP)
-LEFT_GAP_CLOSED = 75
 PICK_SPEED = 100
 FLIP_SPEED = 100
 FLIP_ACCELERATION = 30
@@ -154,8 +154,13 @@ def handover_settings(offset=(0, 0, 0), speed=DEFAULT_SPEED):
 
 
 def pick_position_problem(cup, tag_offset=(0, 0, 0)):
-    """Use V4's source-coordinate eligibility without extra grip/height gates."""
-    return position_problem(cup, tag_offset)
+    """Require usable source coordinates and the observed neighbour clearance."""
+    reason = position_problem(cup, tag_offset)
+    if reason:
+        return reason
+    if cup.get("grip_safe") is False:
+        return "No safe gripper opening and angle are available; pick another cup first."
+    return None
 
 
 def pick_tcp_z(cup, *, camera_z=False):
@@ -167,6 +172,19 @@ def pick_tcp_z(cup, *, camera_z=False):
     if not isinstance(cup, dict) or not finite_number(cup.get("z")):
         raise SelectionError("Camera-height picking requires a finite cup base height")
     return max(CAMERA_Z_FLOOR, round(cup["z"] + CAMERA_Z_OFFSET, 1))
+
+
+def left_gripper_position(aperture):
+    """Convert requested jaw gap to the measured 0..25 mm actuator scale.
+
+    An unknown diameter retains the full-open position. Each actuator mm adds
+    2 mm to the 75 mm closed jaw gap; rounding matches the dispatched command.
+    """
+    if aperture is None:
+        return _left_gripper_position(None)
+    if not finite_number(aperture):
+        raise SelectionError("Cup aperture must be a finite width or unknown")
+    return _left_gripper_position(aperture)
 
 
 def _pick_geometry(cup, tag_offset, *, camera_z=False, travel_z=TRAVEL_Z,
@@ -245,12 +263,14 @@ class _Plan:
         above, pick, rotation, aperture = _pick_geometry(cup, tag_offset, camera_z=camera_z)
         self.grip("left_close_travel", "left", "grip", after=after)
         self.move("left_ready", "left", LEFT_READY, LEFT_DOWN)
-        self.move("approach_cup", "left", above, rotation)
+        # Set the measured opening at the ready pose, before approaching the
+        # source cup. The shared dual-arm plan uses the same pre-approach order.
         if aperture is None:
             self.grip("left_open", "left", "open")
         else:
-            position = round(min(max((aperture - LEFT_GAP_CLOSED) / 2, 0), 25), 1)
+            position = left_gripper_position(aperture)
             self.grip("left_open", "left", "move", position=position)
+        self.move("approach_cup", "left", above, rotation)
         self.move("descend_to_cup", "left", pick, rotation,
                   move_speed=self.phase_speeds["pick_lift"], pick=True)
         self.grip("grip_cup", "left", "grip")
@@ -344,7 +364,7 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
     if aperture is None:
         plan.grip("left_open", "left", "open")
     else:
-        position = round(min(max((aperture - LEFT_GAP_CLOSED) / 2, 0), 25), 1)
+        position = left_gripper_position(aperture)
         plan.grip("left_open", "left", "move", position=position)
     plan.path("approach_cup", "left",
               [(LEFT_READY, LEFT_DOWN, plan.speed, False),

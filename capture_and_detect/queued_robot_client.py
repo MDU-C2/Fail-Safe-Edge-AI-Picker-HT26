@@ -99,6 +99,7 @@ class QueueRobotClient(RobotClient):
     QUEUE_TIMEOUT = 300.0
     QUEUE_POLL = 0.3
     supports_queue_callbacks = True
+    supports_queue_progress = True
 
     def __init__(self, api, headers, dry_run=False):
         super().__init__(api, headers, dry_run=dry_run)
@@ -526,7 +527,7 @@ class QueueRobotClient(RobotClient):
         # metadata-only retry cannot confirm an observed gateway submission.
         self._reject_prepared(record, require_confirmation=True)
 
-    def _observe_receipt(self, record, *, wait):
+    def _observe_receipt(self, record, *, wait, on_queue=None):
         coordinator, _, path = self._batch_binding
         while True:
             previous = copy.deepcopy(record)
@@ -570,6 +571,10 @@ class QueueRobotClient(RobotClient):
             record["state"] = state
             if record != previous:
                 self._write_pending(path, record)
+            if on_queue is not None and queue is not None and (
+                    state == "pending" and queue["state"] == "running"
+                    or state in {"done", "failed", "cancelled"}):
+                on_queue(queue)
             if state in {"done", "failed", "cancelled", "not_submitted"} or not wait:
                 return copy.deepcopy(record)
             self._receipt_cancel.wait(self.QUEUE_POLL)
@@ -864,7 +869,12 @@ class QueueRobotClient(RobotClient):
                  step["group"]) for step in steps]
 
     def execute_jobs(self, jobs, before_send=None, after_done=None, *,
-                     before_queue=None, after_queue=None):
+                     before_queue=None, after_queue=None, on_progress=None):
+        """on_progress receives cumulative DONE names during coordinated cup execution.
+
+        It is for display only. Durable completion callbacks still run at the
+        existing barriers. Unbound queues already call after_done as steps finish.
+        """
         if not isinstance(jobs, list):
             raise RobotCommandError("Provide a list of named RWS jobs.")
         jobs = [self._validate_job(job) for job in jobs]
@@ -905,7 +915,7 @@ class QueueRobotClient(RobotClient):
                     self._execute_queue([jobs[index]], [index], before_send, after_done)
             else:
                 self._execute_queue(jobs, list(range(len(jobs))), before_send, after_done,
-                                    before_queue=before_queue, after_queue=after_queue)
+                                    before_queue=before_queue, after_queue=after_queue, on_progress=on_progress)
         finally:
             renewal_stop.set()
             try:
@@ -917,11 +927,11 @@ class QueueRobotClient(RobotClient):
                 self._execution_lock.release()
 
     def _execute_queue(self, jobs, original_indices, before_send, after_done, *,
-                       before_queue=None, after_queue=None):
+                       before_queue=None, after_queue=None, on_progress=None):
         """Submit one indivisible cup or one verified Home under the caller's lease."""
         if self._batch_binding is not None:
             return self._execute_bound_queue(jobs, original_indices, before_send, after_done,
-                                             before_queue=before_queue, after_queue=after_queue)
+                                             before_queue=before_queue, after_queue=after_queue, on_progress=on_progress)
         self.check_lease()
         # Never silently replace or clear another queue. The gateway remains
         # the final atomic arbiter if another actor changes it after this read.
@@ -1013,7 +1023,7 @@ class QueueRobotClient(RobotClient):
         return None
 
     def _execute_bound_queue(self, jobs, original_indices, before_send, after_done, *,
-                             before_queue=None, after_queue=None):
+                             before_queue=None, after_queue=None, on_progress=None):
         coordinator, run_id, path = self._batch_binding
         if self._receipt_cancel.is_set():
             raise QueueWaitCancelled("Local queue waiting was cancelled before submission.")
@@ -1104,13 +1114,26 @@ class QueueRobotClient(RobotClient):
                 raise QueueNotSubmitted("Gateway refused this queue; no retry was sent.")
         # Deliberately no lease checks here: the gateway owns an accepted cup.
         # A successor may already own control and archive our DONE receipt.
-        result = self._observe_receipt(record, wait=True)
+        indices = {f"q{submission_id}_{index}_{job['name'][:32]}": index for index, job in enumerate(jobs)}
+        seen_done = set()
+
+        def report_progress(queue):
+            names = tuple(jobs[indices[step["name"]]]["name"] for step in queue["steps"] if step["state"] == "done")
+            if seen_done < set(names):
+                seen_done.update(names)
+                try:
+                    on_progress(names)
+                except Exception:
+                    # The 3D view is an observer. A display error cannot stop
+                    # receipt collection, retry a submission, or affect recovery.
+                    pass
+
+        result = self._observe_receipt(record, wait=True, on_queue=report_progress if on_progress is not None else None)
         if result["state"] == "not_submitted":
             raise QueueNotSubmitted("Coordinator confirmed this queue was not submitted; no retry was sent.")
         if result["state"] not in {"done", "failed", "cancelled"}:
             raise RobotCommandError("This queue remains unknown after inspected retirement; no completion callback was replayed.")
         queue = result["queue"]
-        indices = {f"q{submission_id}_{index}_{job['name'][:32]}": index for index, job in enumerate(jobs)}
         if aggregate and after_queue is not None and result["state"] == "done":
             # The whole accepted cup is now confirmed. Record one durable
             # attempt before updating the caller's journal in one transaction.

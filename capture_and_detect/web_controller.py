@@ -14,7 +14,7 @@ import uuid
 from cup_inventory import SelectionError, hover_moves
 from handover_plan import (CAMERA_Z_FLOOR, CAMERA_Z_OFFSET, FLIP_ACCELERATION, FLIP_SPEED,
                            SMOOTH_ACCELERATION, SMOOTH_RAMP, CARRY_MAX_ACC, handover_jobs,
-                           pick_position_problem, pick_tcp_z,
+                           pick_position_problem, pick_tcp_z, LEFT_GAP_CLOSED, left_gripper_position,
                            normalize_phase_speeds, effective_phase_speeds)
 from operator_commands import COMMAND_HELP, START_COMMANDS, STOP_COMMANDS
 from robot_controls import RobotControls, control_plan, valid_speed
@@ -194,6 +194,7 @@ class WebController:
     def _initialize(self):
         try:
             self.session, self.language = self.factory(self)
+            self.session.on_cup_progress = self.observe_cup_progress
             if self._astra_client is not None and self.mode != "demo":
                 self.language.cup_matcher = self._astra_client
             if bool(self.session.robot.dry_run) != (self.mode != "live"):
@@ -283,17 +284,42 @@ class WebController:
             pass
         return None
 
-    def _public_motion(self, capture, cup_id, execution):
+    def _public_motion(self, capture, cup_id, execution, observed=()):
         """Finished step names and when this dashboard first saw each one (time.monotonic,
         the clock of the 3D view's joint readings), so the view can move a cup from
         the table to a gripper at the right moment of its delayed arm playback."""
         with self._lock:
             if capture != self._steps_capture:
                 self._steps_capture, self._steps_seen = capture, {}
-            names = [job.get("name") for job in execution.get("completed_steps", []) if isinstance(job, dict)]
+            # A cup may have several executions in one scan (e.g. hover, then pick).
+            previous = self._steps_seen.get(cup_id)
+            if previous is None or previous[0] is not execution:
+                self._steps_seen[cup_id] = (execution, {})
+            times = self._steps_seen[cup_id][1]
             now = time.monotonic()
-            done_at = {name: self._steps_seen.setdefault((cup_id, name), now) for name in names if isinstance(name, str)}
-            return {"state": execution.get("state"), "completed_steps": names, "done_at": done_at}
+            for job in execution.get("completed_steps", []):
+                if isinstance(job, dict) and isinstance(job.get("name"), str):
+                    times.setdefault(job["name"], now)
+            for name in observed:
+                times.setdefault(name, now)
+            place = execution.get("placement")
+            return {"state": execution.get("state"), "completed_steps": list(times), "done_at": times.copy(),
+                    "placement": ({k: place[k] for k in ("id", "x", "y", "z") if k in place}
+                                  if isinstance(place, dict) else None)}
+
+    def observe_cup_progress(self, capture, cup_id, execution, names):
+        """Publish DONE steps from the active receipt on the joint telemetry clock."""
+        with self._lock:
+            inventory = self._state.get("inventory")
+            seen = self._steps_seen.get(cup_id)
+            if (self._closed or not inventory or inventory["capture"] != capture
+                    or seen is None or seen[0] is not execution):
+                return
+            for cup in inventory["cups"]:
+                if cup["id"] == cup_id:
+                    cup["motion"] = self._public_motion(capture, cup_id, execution, names)
+                    self._state["revision"] += 1
+                    return
 
     def publish_session(self, session=None):
         """Called by the worker after state changes, including persisted job steps."""
@@ -362,7 +388,8 @@ class WebController:
                     reason = "This cup has already been processed from this scan."
                 visible = {key: copy.deepcopy(cup.get(key)) for key in
                            ("id", "confidence", "pixel", "bbox_xyxy", "selectable", "status",
-                            "robot_mm", "diameter")}
+                            "robot_mm", "diameter", "aperture", "neighbour_count",
+                            "grip_clearance", "grip_safe", "rz")}
                 visible.update(selectable=bool(cup.get("selectable")) and not completed,
                                pick_available=bool(cup.get("selectable")) and reason is None,
                                blocked_reason=reason,
@@ -376,6 +403,12 @@ class WebController:
                 except SelectionError:
                     visible["pick_z"] = None
                 visible["camera_z"] = session.camera_z
+                try:
+                    position = left_gripper_position(cup.get("aperture"))
+                    visible["gripper_position_mm"] = position
+                    visible["gripper_opening_mm"] = round(LEFT_GAP_CLOSED + 2 * position, 1)
+                except SelectionError:
+                    visible["gripper_position_mm"] = visible["gripper_opening_mm"] = None
                 cups.append(visible)
                 execution = cup.get("execution")
                 # 3D view: which gripper holds the cup follows from the

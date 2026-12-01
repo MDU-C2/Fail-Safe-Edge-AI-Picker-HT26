@@ -33,6 +33,9 @@ class LocalCoordinator:
     def __getattr__(self, name):
         return lambda *args, **kwargs: getattr(self.store, name)(self.role, *args, **kwargs)
 
+    def inspection_state(self):
+        return self.state()
+
 
 @pytest.fixture
 def rig(tmp_path, gateway, monkeypatch):

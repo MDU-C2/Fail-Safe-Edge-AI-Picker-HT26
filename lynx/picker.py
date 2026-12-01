@@ -84,7 +84,11 @@ def arguments(argv=None):
     parser.add_argument("--max-result-age", type=positive, default=60.0,
                         help="Legacy compatibility option; snapshot picking has no image-age limit")
     parser.add_argument("--depth-frames", type=int, choices=range(1, 10), default=5)
-    parser.add_argument("--camera-z", action="store_true", help="Optional measured pick height; disabled by default")
+    height = parser.add_mutually_exclusive_group()
+    height.add_argument("--camera-z", dest="camera_z", action="store_true", default=True,
+                        help="Use measured cup-base pick height (default)")
+    height.add_argument("--fixed-z", dest="camera_z", action="store_false",
+                        help="Use the fixed pickup height")
     parser.add_argument("--speed", type=positive)
     parser.add_argument("--conf", type=positive, default=0.5)
     parser.add_argument("--inference-timeout", type=positive, default=30.0)

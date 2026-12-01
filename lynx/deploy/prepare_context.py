@@ -53,7 +53,7 @@ def stage(repo: Path, model: Path, output: Path, *, profile="combined") -> dict[
         # Explicit runtime allowlist: no gateway, browser UI, camera SDK,
         # training/export packages or Python image-processing modules.
         for name in (
-            "camera_client", "cup_commands", "cup_inventory", "handover_plan",
+            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order",
             "placing_grid", "recovery_journal", "robot_client", "robot_controls",
             "controller_status", "gateway_capabilities", "terminal_controller",
             "terminal_commands", "operator_commands", "language_commands", "local_llm",

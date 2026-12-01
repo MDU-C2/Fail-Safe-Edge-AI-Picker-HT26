@@ -45,10 +45,14 @@ def test_batch_captures_after_each_complete_plan_and_keeps_reviewed_destinations
     session, capture, robot, recovery = rig
     baseline = copy.deepcopy(session.inventory)
     preview = session.preview_batch(capture_id="frame-10")
-    expected = []
-    for cup, place in zip(baseline["cups"], preview["placement"]["locations"]):
-        expected += handover_jobs(cup, place=place)
     frames = [scene(11, [(200, 500), (300, 550)]), scene(12, [(300, 550)]), scene(13, [])]
+    expected = []
+    # Each transfer uses the most recent obstacle layout. The final cup is
+    # alone, so its jaws return to the default orientation instead of retaining
+    # the initial scan's avoidance angle.
+    targets = [baseline["cups"][0], frames[0]["cups"][0], frames[1]["cups"][0]]
+    for cup, place in zip(targets, preview["placement"]["locations"]):
+        expected += handover_jobs(cup, place=place)
     at_capture = []
     def observe(purpose):
         assert purpose == "between_cups"
@@ -184,14 +188,16 @@ def test_new_cup_after_last_original_cup_extends_the_active_batch(rig):
 def test_capacity_finishes_cleanly_and_keeps_unpicked_sources_available(rig):
     session, capture, robot, recovery = rig
     capture.side_effect = [(scene(11, [(200, 500), (300, 550), (400, 650)]), 101),
-                           (scene(12, [(300, 550), (400, 650)]), 102),
-                           (scene(13, [(400, 650)]), 103)]
+                           (scene(12, [(200, 500), (300, 550)]), 102),
+                           (scene(13, [(300, 550)]), 103)]
     session.execute_batch(capture_id="frame-10")
     assert len(robot.jobs) == 3 * TRANSFER_JOB_COUNT
     assert session.batch_progress["state"] == "completed"
     assert session.batch_progress["completion_reason"] == "grid_full"
-    assert session.batch_progress["excluded_cup_ids"] == [4]
-    assert [cup["id"] for cup in session.inventory["cups"] if cup["selectable"]] == [4]
+    assert [job["body"]["points"][-1]["x"] for job in robot.jobs
+            if job["name"] == "approach_cup"] == [450, 650, 500]
+    assert session.batch_progress["excluded_cup_ids"] == [3]
+    assert [cup["id"] for cup in session.inventory["cups"] if cup["selectable"]] == [3]
     assert not session.motion_uncertain and not recovery.required()
 
 
@@ -345,7 +351,7 @@ def test_failed_optional_right_park_prevents_capture_and_next_cup(parked_rig):
     first = session.inventory["cups"][0]
     assert first["status"] == "movement_unconfirmed"
     assert first["execution"]["state"] == "interrupted"
-    assert first["execution"]["last_completed_step"] == "right_clear"
+    assert first["execution"]["last_completed_step"] == "right_open_after_clear"
     assert "right_park" in first["execution"]["pending_jobs"]
     assert session.batch_progress["state"] == "interrupted"
     assert session.batch_progress["completed_cups"] == []
@@ -360,9 +366,10 @@ def test_parked_batch_continues_directly_via_next_plan_without_home_or_hover_ret
     session, capture, robot, recovery = parked_rig
     baseline = copy.deepcopy(session.inventory)
     preview = session.preview_batch(capture_id="frame-10")
-    expected = [handover_jobs(cup, place=place, right_park_pose=session.right_park_pose)
-                for cup, place in zip(baseline["cups"][:2], preview["placement"]["locations"][:2])]
     observations = [scene(11, [(200, 500)]), scene(12, [])]
+    expected = [handover_jobs(cup, place=place, right_park_pose=session.right_park_pose)
+                for cup, place in zip((baseline["cups"][0], observations[0]["cups"][0]),
+                                      preview["placement"]["locations"][:2])]
     at_capture = []
 
     def observe(purpose):

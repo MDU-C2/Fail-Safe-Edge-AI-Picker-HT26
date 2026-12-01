@@ -465,3 +465,8 @@ def test_linux_startup_wait_timeout_never_constructs_worker(offline_launcher, mo
     assert rig.session is None and rig.terminal is None and not rig.worker_closed
     assert rig.stop_calls == 0
     assert_launcher_created_no_lock(rig)
+
+
+@pytest.mark.parametrize("flags,expected", [([], True), (["--camera-z"], True), (["--fixed-z"], False)])
+def test_cli_camera_height_default_and_explicit_override(flags, expected):
+    assert arguments(["--state-dir", "/offline/state", "--model", "/offline/model", *flags]).camera_z is expected

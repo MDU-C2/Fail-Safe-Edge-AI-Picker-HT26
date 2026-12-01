@@ -1651,10 +1651,11 @@ def test_coordinated_receipts_require_exact_completion_identity(client, gateway,
     gateway.submit_hook = change
     coordinator, _ = coordinated
     coordinator.receipt_hook = lambda *_: {"state": "done", "queue": copy.deepcopy(gateway.queue)}
-    after = Mock()
+    after, progress = Mock(), Mock()
     with pytest.raises(RobotCommandError):
-        client.execute_jobs([move()], after_done=after)
+        client.execute_jobs([move()], after_done=after, on_progress=progress)
     after.assert_not_called()
+    progress.assert_not_called()
     assert len(gateway.submissions) == 1
 
 
@@ -1735,6 +1736,38 @@ def test_unchanged_pending_receipt_poll_does_not_rewrite_durable_journal(client,
     assert len(polls) == 4
     assert polls[1] == polls[2] == polls[3]
     assert client._read_pending(path)["state"] == "done"
+
+
+def test_coordinated_cup_progress_streams_before_durable_completion(client, gateway, coordinated):
+    coordinator, path = coordinated
+    names = ("grip_cup", "right_grip", "right_release")
+    # Include duplicate polls and uncertainty containing the last queue evidence.
+    polls = iter([("pending", 1), ("pending", 1), ("unknown", 2),
+                  ("pending", 2), ("done", 3)])
+    events = []
+
+    def receipt(_run, _submission):
+        state, count = next(polls)
+        queue = copy.deepcopy(gateway.queue)
+        queue["state"] = "done" if state == "done" else "running"
+        for step in queue["steps"][count:]:
+            step.update(state="pending", message=None)
+        return {"state": state, "queue": queue}
+
+    def observe(completed):
+        record = json.loads(path.read_text())
+        events.append((completed, record["state"], list(record["callback_attempted"])))
+        if len(completed) == 1:
+            raise RuntimeError("Display unavailable")
+
+    coordinator.receipt_hook = receipt
+    client.execute_jobs([move(name) for name in names], on_progress=observe,
+                        after_queue=lambda jobs: events.append(("journal", tuple(job["name"] for _, job in jobs))))
+
+    assert events == [(names[:1], "pending", []), (names[:2], "pending", []),
+                      (names, "done", []), ("journal", names)]
+    assert client._read_pending(path)["callbacks_applied"]
+    assert len(gateway.submissions) == 1
 
 
 def test_coordinated_home_still_verifies_right_before_left(client, gateway, coordinated):
