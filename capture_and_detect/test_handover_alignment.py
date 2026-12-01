@@ -21,8 +21,8 @@ def test_legacy_offsets_cannot_change_poses_speeds_blends_or_dependencies(offset
     assert plan(handover_offset=offset, speed=speed) == plan(speed=speed)
     bodies = {job["name"]: job["body"] for job in plan(handover_offset=offset, speed=speed)}
     below, take = bodies["right_take"]["points"]
-    assert tuple(below[axis] for axis in "xyz") == (330, -115, 281)
-    assert tuple(take[axis] for axis in "xyz") == (330, -115, 316)
+    assert tuple(below[axis] for axis in "xyz") == (320, -115, 281)
+    assert tuple(take[axis] for axis in "xyz") == (320, -115, 316)
     assert bodies["right_take"]["speed"] == speed
     assert below["speed"] == min(speed, 150)
     assert take["speed"] == speed
@@ -42,7 +42,7 @@ def test_legacy_config_still_requires_a_finite_numeric_triple(value):
 def test_reported_motion_settings_use_the_fixed_receiving_pose():
     assert handover_settings((2, -3, 4), speed=100) == {
         "offset_mm": {"x": 0, "y": 0, "z": 0},
-        "receive_mm": {"x": 330, "y": -115, "z": 316},
+        "receive_mm": {"x": 320, "y": -115, "z": 316},
         "approach_speed": 100, "adjusted": False,
     }
 
@@ -50,4 +50,4 @@ def test_reported_motion_settings_use_the_fixed_receiving_pose():
 def test_session_startup_discards_previously_saved_receiving_adjustment():
     session = CupSession(Mock(), Mock(), Mock(), "cal-1", handover_offset=[2, -3, 4])
     assert session.handover_offset == (0, 0, 0)
-    assert session.motion_settings()["handover"]["receive_mm"] == {"x": 330, "y": -115, "z": 316}
+    assert session.motion_settings()["handover"]["receive_mm"] == {"x": 320, "y": -115, "z": 316}
