@@ -92,9 +92,15 @@ class HandoffStore:
         geometry = {"locations": [{k: p[k] for k in ("id", "x", "y", "z")}
                                   for p in value["locations"]],
                     "cell_size_mm": value.get("cell_size_mm")}
+        try:
+            reference = hashlib.sha256(self.table_reference_path.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            # The latest hand-eye profile uses nominal table depth. Absence is
+            # part of its identity: it must never match a device with a reference.
+            reference = None
         return {"robot_id": self.robot_id, "geometry": digest(geometry),
                 "calibration": hashlib.sha256(self.calibration_path.read_bytes()).hexdigest(),
-                "table_reference": hashlib.sha256(self.table_reference_path.read_bytes()).hexdigest()}
+                "table_reference": reference}
 
     def export(self, session):
         if self.pending.exists():

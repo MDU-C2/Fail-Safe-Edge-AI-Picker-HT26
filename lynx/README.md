@@ -260,7 +260,7 @@ batch does not send the arms Home between cups. Defaults are:
 
 `--speed` selects a different travel speed through the existing plan limits. An
 explicit setting previously used in the Mac UI is not automatically imported.
-With `--camera-z`, the pick TCP uses the existing base Z + 20 mm policy with a
+With `--camera-z`, the pick TCP uses the measured base Z minus 30 mm with a
 40 mm floor. Object depth uses the V4 mask-depth rule and available positive
 samples; the removed core/spread rejection does not block cup selection.
 Placement evidence and saved depth use the **latest raw aligned frame**.

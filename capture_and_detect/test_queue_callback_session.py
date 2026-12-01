@@ -12,6 +12,7 @@ from robot_client import RobotCommandError
 from test_between_cup_grid import CLEAR, observed_scene
 from test_failover_workflow import rig, start
 from test_queued_robot_client import gateway
+from web_controller import WebController
 
 
 def observe_callbacks(rig, monkeypatch, *, fault=None):
@@ -126,6 +127,55 @@ def test_whole_cup_persistence_keeps_identical_plan_and_complete_journal(
     assert not rig.session.recovery.required() and not rig.session.motion_uncertain
     assert not any(method == "DELETE" or path == "/robot/rapid/stop"
                    for method, path, _ in rig.gateway.calls)
+
+
+def test_dashboard_tracks_coordinated_grips_before_cup_journal_completion(rig, monkeypatch):
+    rig.capture.side_effect = [(observed_scene(rig.grid, 10, [(100, 450)], CLEAR), 99),
+                               (observed_scene(rig.grid, 11, [], CLEAR), 100)]
+    controller = WebController(lambda _: (rig.session, None), mode="live")
+    # Drive this fixture synchronously. The dashboard factory publishes after each save.
+    monkeypatch.setattr(rig.runner, "start_monitor", lambda _: None)
+    rig.session.save.side_effect = lambda _: controller.publish_session()
+    controller._initialize()
+    transitions = ["grip_cup", "right_grip", "right_release"]
+    snapshots = []
+    receipt = rig.coordinator.receipt
+
+    def cup_receipt(run_id, submission_id):
+        queue = rig.gateway.queue
+        if queue["length"] > 1 and len(snapshots) <= len(transitions):
+            # Inspect the state left by the preceding receipt, as a viewer poll would.
+            cup = controller.state()["inventory"]["cups"][0]
+            journal = json.loads(rig.session.recovery.path.read_text())["context"]["execution"]
+            snapshots.append((cup["motion"], journal["completed_steps"]))
+            if len(snapshots) <= len(transitions):
+                milestone = transitions[len(snapshots) - 1]
+                index = next(i for i, step in enumerate(queue["steps"])
+                             if step["name"].endswith("_" + milestone))
+                queue.update(state="running", finished_at=None)
+                for i, step in enumerate(queue["steps"]):
+                    step.update(state="done" if i <= index else "pending", message="DONE" if i <= index else None)
+            else:
+                queue.update(state="done", finished_at="finished")
+                for step in queue["steps"]:
+                    step.update(state="done", message="DONE")
+        return receipt(run_id, submission_id)
+
+    monkeypatch.setattr(rig.coordinator, "receipt", cup_receipt)
+    try:
+        assert controller.state()["ready"]
+        start(rig)
+        rig.runner.resume("batch-one")
+        assert len(snapshots) == 4
+        for i, (motion, journal_steps) in enumerate(snapshots):
+            assert [name for name in transitions if name in motion["completed_steps"]] == transitions[:i]
+            assert journal_steps == []
+        latest_times = snapshots[-1][0]["done_at"]
+        assert latest_times["grip_cup"] < latest_times["right_grip"] < latest_times["right_release"]
+        assert snapshots[1][0]["done_at"]["grip_cup"] == latest_times["grip_cup"]
+        assert rig.session.inventory["cups"][0]["status"] == "placed"
+    finally:
+        controller.close()
 
 
 @pytest.mark.parametrize("phase", ["before", "after"])

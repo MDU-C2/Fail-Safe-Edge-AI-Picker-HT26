@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import uuid
 from unittest.mock import Mock
 
@@ -300,8 +301,8 @@ class WebControllerTests(unittest.TestCase):
                 state = self.wait_idle(controller)
                 self.assertIsNone(state["error"])
                 self.assertIs(state["proposal"]["camera_z"], True)
-                self.assertIn("base plus 20 mm", state["proposal"]["description"])
-                self.assertIn("40 mm minimum", state["proposal"]["description"])
+                self.assertIn("base minus 30 mm", state["proposal"]["description"])
+                self.assertIn("85 mm minimum", state["proposal"]["description"])
                 self.assertEqual(fixture.robot.jobs, [])
             finally:
                 controller.close()
@@ -396,6 +397,25 @@ class WebControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(WebError, "already received"):
             self.controller.submit("scan", {"request_id": request_id})
         self.assertEqual(self.fixture.captures, [])
+
+    def test_completed_pick_with_invalidated_scan_explains_how_to_continue(self):
+        self.controller.mode = "live"
+        payload = self.propose(action="goto")
+        def completed(token):
+            self.fixture.language.cancel()
+            self.fixture.session.scan_usable = False
+            return {"kind": "result", "action": "goto"}
+        self.fixture.language.confirm = completed
+        state = self.submit("confirm", **payload)
+        self.assertFalse(state["busy"])
+        self.assertFalse(state["scan_usable"])
+        self.assertFalse(state["recovery_required"])
+        self.assertIn("A fresh scan is required", state["message"])
+        self.assertIn("Scan & prepare batch", state["message"])
+        self.assertNotIn("Select another available cup", state["message"])
+        self.scan()
+        self.assertTrue(self.controller.state()["scan_usable"])
+        self.assertEqual(self.fixture.robot.jobs, [])
 
     def test_busy_worker_rejects_another_action_without_queuing_it(self):
         gate = self.fixture.capture_gate = threading.Event()
@@ -518,6 +538,28 @@ class WebControllerTests(unittest.TestCase):
         self.assertEqual(fresh["proposal"]["token"], original_token)
         self.assertNotEqual(fresh["inventory"]["cups"][0]["status"], "corrupted")
         self.assertTrue(fresh["events"])
+
+    def test_snapshot_exposes_diameter_neighbours_and_actual_pregrip_opening(self):
+        self.scan()
+        cup = self.fixture.session.inventory["cups"][0]
+        for aperture, position, opening in ((105.2, 15.1, 105.2), (170, 25.0, 125.0),
+                                             (50, 0.0, 75.0), (None, 25.0, 125.0)):
+            with self.subTest(aperture=aperture):
+                cup.update(diameter=65.2, aperture=aperture, neighbour_count=2,
+                           grip_clearance=12.3, grip_safe=True)
+                self.controller.publish_session()
+                visible = self.controller.state()["inventory"]["cups"][0]
+                self.assertEqual(visible["diameter"], 65.2)
+                self.assertEqual(visible["neighbour_count"], 2)
+                self.assertEqual(visible["grip_clearance"], 12.3)
+                self.assertEqual(visible["gripper_position_mm"], position)
+                self.assertEqual(visible["gripper_opening_mm"], opening)
+        cup.update(grip_safe=False, blocked_reason=None)
+        self.controller.publish_session()
+        visible = self.controller.state()["inventory"]["cups"][0]
+        self.assertFalse(visible["pick_available"])
+        self.assertIn("safe gripper", visible["blocked_reason"])
+        self.assertEqual(self.fixture.robot.jobs, [])
 
     def test_dynamic_batch_publishes_updated_totals_even_without_historical_cup_rows(self):
         capture = self.scan()
@@ -697,6 +739,7 @@ class WebControllerTests(unittest.TestCase):
     def test_reset_home_sends_nothing_outside_live_mode(self):
         calls = []
         self.fixture.session.reset_home = lambda: calls.append(1) or "reset"
+        self.assertFalse(self.controller.state()["reset_home_available"])
         state = self.submit("reset_home", acknowledged=True)
         self.assertEqual(calls, [])
         self.assertIn("sent nothing", state["message"])
@@ -714,7 +757,14 @@ class WebControllerTests(unittest.TestCase):
         self.assertIsNotNone(self.controller.state()["proposal"])
         self.fixture.session.batch_progress = {"state": "failed", "cup_ids": [1], "current_cup_id": 1}
         calls = []
+        self.assertFalse(self.controller.state()["reset_home_available"])
         self.fixture.session.reset_home = lambda: calls.append(1) or "RAPID reset, both arms home."
+        with mock.patch.object(self.fixture.session, "failover", object(), create=True):
+            self.assertFalse(self.controller.state()["reset_home_available"])
+            with self.assertRaisesRegex(WebError, "unavailable"):
+                self.controller.submit("reset_home", {"request_id": uuid.uuid4().hex, "acknowledged": True})
+        self.assertEqual(calls, [])
+        self.assertTrue(self.controller.state()["reset_home_available"])
         self.fixture.session.motion_uncertain = True
         self.controller.publish_session()
         self.assertTrue(self.controller.state()["recovery_required"])

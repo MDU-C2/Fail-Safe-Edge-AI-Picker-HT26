@@ -325,8 +325,9 @@ class WebStartupTests(unittest.TestCase):
             scan = session.scan()
             proposal = language.propose_selection(action="goto", capture_id=scan["capture"], cup_id=1)
             result = language.confirm(proposal["token"])
-            self.assertEqual(result["jobs"][-1]["name"], "right_clear")
-            self.assertIn("left_clear", [job["name"] for job in result["jobs"]])
+            names = [job["name"] for job in result["jobs"]]
+            self.assertEqual(names[-2:], ["right_clear", "right_open_after_clear"])
+            self.assertIn("left_clear", names)
             self.assertFalse(any("home" in job["name"] for job in result["jobs"]))
 
 

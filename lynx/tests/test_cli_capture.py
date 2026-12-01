@@ -377,6 +377,57 @@ def depth_png_samples(path):
     return [value for row in rows for value in struct.unpack(">" + "H" * width, row[1:])]
 
 
+def test_nominal_table_profile_without_reference_captures_and_preserves_state(capture_rig):
+    rig = capture_rig
+    rig.reference_path.unlink()
+    rig.service = CaptureService(rig.camera, rig.worker, rig.calibration, rig.grid, rig.store)
+    original_grid = rig.grid.path.read_bytes()
+    inventory, _ = rig.service.capture("scan")
+    assert rig.worker.calls[0]["config"]["table_reference"] is None
+    assert "table_reference" not in inventory["placement_observation"]
+    assert rig.grid.path.read_bytes() == original_grid
+
+
+@pytest.mark.parametrize("change", ["appears", "disappears", "geometry"])
+@pytest.mark.parametrize("when", ["before", "during_burst", "during_inference"])
+def test_optional_reference_and_nominal_geometry_remain_pinned(capture_rig, change, when):
+    rig = capture_rig
+    reference = rig.reference_path.read_bytes()
+    if change != "disappears":
+        rig.reference_path.unlink()
+    rig.service = CaptureService(rig.camera, rig.worker, rig.calibration, rig.grid, rig.store)
+    original_grid = rig.grid.path.read_bytes()
+    def mutate():
+        if change == "appears":
+            rig.reference_path.write_bytes(reference)
+        elif change == "disappears":
+            rig.reference_path.unlink(missing_ok=True)
+        else:
+            grid = json.loads(original_grid)
+            grid["locations"][0]["x"] += 1
+            rig.grid.path.write_text(json.dumps(grid))
+    if when == "before":
+        mutate()
+    elif when == "during_burst":
+        rig.camera.on_capture = lambda camera, frame: mutate() if camera.calls == 3 else None
+    else:
+        rig.worker.on_observe = mutate
+    with pytest.raises(SelectionError, match="changed"):
+        rig.service.capture("verification")
+    assert not list(rig.store.folder.iterdir())
+    if change != "geometry":
+        assert rig.grid.path.read_bytes() == original_grid
+
+
+@pytest.mark.parametrize("raw", ["null", "[]", "{}", "invalid-json"])
+def test_present_invalid_reference_never_falls_back_to_nominal_table(capture_rig, raw):
+    rig = capture_rig
+    rig.reference_path.write_text(raw)
+    with pytest.raises((SelectionError, ValueError)):
+        CaptureService(rig.camera, rig.worker, rig.calibration, rig.grid, rig.store)
+    assert not rig.worker.calls
+
+
 def test_five_samples_consumed_but_audit_depth_is_newest_not_mean(capture_rig):
     rig = capture_rig
     inventory, started = rig.service.capture("verification")
@@ -392,6 +443,8 @@ def test_five_samples_consumed_but_audit_depth_is_newest_not_mean(capture_rig):
     assert inventory["frame"]["sequence"] == 5
     assert "observation_started_monotonic" not in inventory["frame"]
     assert inventory["frame"]["depth_sampling"]["sequences"] == [1, 2, 3, 4, 5]
+    assert inventory["frame"]["depth_sampling"]["method"] == "mean_of_available_central_mask_depths"
+    assert inventory["frame"]["depth_sampling"]["core_fraction"] == 0.5
     assert inventory["frame"]["depth_sampling"]["grid_evidence"] == "latest_raw_aligned_frame"
     assert all(0 < duration <= 10 for duration in rig.camera.timeouts)
     assert rig.camera.timeouts == sorted(rig.camera.timeouts, reverse=True)

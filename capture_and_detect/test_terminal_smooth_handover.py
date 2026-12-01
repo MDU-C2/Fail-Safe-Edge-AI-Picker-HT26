@@ -66,6 +66,7 @@ class PlannedGateway:
 class TerminalSmoothHandoverTests(unittest.TestCase):
     def setUp(self):
         self.terminal = load_v4_terminal()
+        self.assertEqual(self.terminal.GRIPPER_TCP_Z, 159)
         self.addCleanup(patch.stopall)
         # Most fixtures compare the fixed-height plan explicitly; individual
         # camera-height cases override this independently of launcher defaults.
@@ -110,7 +111,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
     def assert_finished(self, gateway, name):
         self.assertTrue(gateway.finished[name].wait(2), f"{name} did not finish: {gateway.errors}")
 
-    def test_terminal_sends_the_same_smooth_plan_as_ui_and_records_grip_levels(self):
+    def test_terminal_keeps_159_mm_tcp_in_shared_plan_and_records_grip_levels(self):
         cases = [
             ((0, 0, 0), False, CUP),
             ((11.2, -8.4, 50), True, {**CUP, "z": 45.6, "rz": 201.2}),
@@ -119,7 +120,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
         for offset, camera_z, values in cases:
             with self.subTest(offset=offset, camera_z=camera_z, cup=values):
                 cup = copy.deepcopy(values)
-                jobs = handover_jobs(cup, place=PLACE, tag_offset=offset, camera_z=camera_z)
+                jobs = handover_jobs(cup, gripper_tcp_z=159, place=PLACE, tag_offset=offset, camera_z=camera_z)
                 gateway = PlannedGateway(jobs)
                 handover = self.handover(gateway, offset=offset)
                 with patch.object(self.terminal, "USE_CAMERA_Z", camera_z):
@@ -140,7 +141,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
     def test_repeated_cups_never_home_or_add_legacy_moves(self):
         cup = copy.deepcopy(CUP)
-        jobs = handover_jobs(cup, place=PLACE)
+        jobs = handover_jobs(cup, gripper_tcp_z=159, place=PLACE)
         gateway = PlannedGateway(jobs)
         handover = self.handover(gateway)
         for index in range(3):
@@ -155,7 +156,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
     def test_two_arms_overlap_only_after_the_required_handover_barriers(self):
         cup = copy.deepcopy(CUP)
-        jobs = handover_jobs(cup, place=PLACE)
+        jobs = handover_jobs(cup, gripper_tcp_z=159, place=PLACE)
         gateway = PlannedGateway(jobs, hold=("approach_cup", "right_via", "left_handover",
                                              "right_beside", "right_grip", "left_clear", "right_lower"))
         handover = self.handover(gateway)
@@ -193,7 +194,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
     def test_failed_path_aborts_dependents_and_drains_the_other_arm_without_fallback(self):
         cup = copy.deepcopy(CUP)
-        gateway = PlannedGateway(handover_jobs(cup, place=PLACE),
+        gateway = PlannedGateway(handover_jobs(cup, gripper_tcp_z=159, place=PLACE),
                                  hold=("left_handover", "right_beside"), fail="left_handover")
         handover = self.handover(gateway)
         worker, outcome = self.background_run(handover, cup)
@@ -220,7 +221,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
     def test_unknown_optional_gripper_telemetry_does_not_change_the_motion(self):
         cup = copy.deepcopy(CUP)
-        gateway = PlannedGateway(handover_jobs(cup, place=PLACE))
+        gateway = PlannedGateway(handover_jobs(cup, gripper_tcp_z=159, place=PLACE))
         handover = self.handover(gateway)
         handover.left.grip_level.return_value = None
         handover.right.grip_level.return_value = None
@@ -231,7 +232,7 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
     def test_ctrl_c_waits_for_both_in_flight_requests_before_releasing_the_caller(self):
         cup = copy.deepcopy(CUP)
-        gateway = PlannedGateway(handover_jobs(cup, place=PLACE),
+        gateway = PlannedGateway(handover_jobs(cup, gripper_tcp_z=159, place=PLACE),
                                  hold=("left_handover", "right_beside"))
         handover = self.handover(gateway)
         interrupted = threading.Event()

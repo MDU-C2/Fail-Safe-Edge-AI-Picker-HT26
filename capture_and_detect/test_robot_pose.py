@@ -321,6 +321,34 @@ class CupMotionStateTests(unittest.TestCase):
         self.controller.publish_session()
         self.assertEqual(self.controller.state()["motion"]["tag_offset_mm"], [-115.0, 4.0, 40.0])
 
+    def test_partial_receipt_survives_interruption_without_completing_journal_steps(self):
+        state = self.submit("scan")
+        capture = state["inventory"]["capture"]
+        self.run_steps()
+        execution = self.controller.session.inventory["cups"][0]["execution"]
+        execution["placement"] = {"id": "P4", "x": 550, "y": -260, "z": 10, "reserved": True}
+        self.controller.session.on_cup_progress(capture, 1, execution, ("grip_cup",))
+        observed = self.public_cup(1)["motion"]
+        self.assertEqual(observed["completed_steps"], ["grip_cup"])
+        self.assertEqual(observed["placement"], {"id": "P4", "x": 550, "y": -260, "z": 10})
+        self.assertEqual(execution["completed_steps"], [])
+        stopped = self.run_steps(state="interrupted")
+        self.assertEqual(stopped["done_at"], observed["done_at"])
+        self.assertEqual(stopped["state"], "interrupted")
+
+    def test_delayed_receipt_cannot_move_a_cup_in_a_new_execution_or_scan(self):
+        state = self.submit("scan")
+        capture = state["inventory"]["capture"]
+        self.run_steps("approach_cup")
+        cup = self.controller.session.inventory["cups"][0]
+        previous = cup.pop("execution")
+        fresh = self.run_steps()
+        observe = self.controller.session.on_cup_progress
+        observe(capture, 1, previous, ("right_grip",))
+        observe("other-scan", 1, cup["execution"], ("grip_cup",))
+        self.assertEqual(fresh["completed_steps"], [])
+        self.assertEqual(self.public_cup(1)["motion"], fresh)
+
     def test_a_new_scan_starts_fresh_step_times(self):
         self.submit("scan")
         before = self.run_steps("grip_cup")["done_at"]["grip_cup"]

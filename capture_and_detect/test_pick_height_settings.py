@@ -18,7 +18,6 @@ from test_device_speed_failover import completed_speed_receipts, receipt_and_wor
 from test_failover_workflow import rig, start
 from test_queued_robot_client import gateway
 from test_support_grid import grid_fixture
-from test_v4_terminal import load_v4_terminal
 
 
 INVALID = [None, 0, 1, "false", "true", [], {}, float("nan")]
@@ -53,11 +52,8 @@ def test_local_choice_changes_only_future_policy_without_capture_or_robot_io(loc
 
 
 @pytest.mark.parametrize("choice", [False, True])
-@pytest.mark.parametrize("base_height", [-30, 19.9, 63.26, 150])
-def test_changed_policy_matches_terminal_exactly_without_altering_other_motion(local, monkeypatch, choice, base_height):
-    terminal = load_v4_terminal()
-    monkeypatch.setattr(terminal, "USE_CAMERA_Z", choice)
-    monkeypatch.setattr(terminal, "log", Mock())
+@pytest.mark.parametrize("base_height, camera_tcp", [(-30, 40), (70, 40), (93.26, 63.3), (150, 120)])
+def test_changed_policy_sets_pick_height_without_altering_other_motion(local, choice, base_height, camera_tcp):
     cup = {"x": 500, "y": 100, "z": base_height, "selectable": True, "blocked_reason": None}
     place = local.grid.snapshot()["locations"][0]
     baseline = handover_jobs(cup, place=place)
@@ -66,7 +62,7 @@ def test_changed_policy_matches_terminal_exactly_without_altering_other_motion(l
     expected = copy.deepcopy(baseline)
     for job in expected:
         if job["name"] == "approach_cup":
-            job["body"]["points"][-1]["z"] = terminal.Handover.pick_z(cup) + GRIPPER_TCP_Z
+            job["body"]["points"][-1]["z"] = (camera_tcp if choice else 70) + GRIPPER_TCP_Z
     assert actual == expected
     assert local.robot.jobs == []
 
@@ -245,7 +241,7 @@ def test_pi_and_lynx_use_admitted_height_in_actual_cup_queue(rig, tmp_path, role
         worker.runner.resume("batch-one")
         submitted = worker.gateway.submissions[0]["steps"]
         approach = next(step for step in submitted if step["name"].endswith("_approach_cup"))
-        assert approach["body"]["points"][-1]["z"] == (103.4 if choice else 70) + GRIPPER_TCP_Z
+        assert approach["body"]["points"][-1]["z"] == (53.4 if choice else 70) + GRIPPER_TCP_Z
         assert worker.coordinator.state()["run"]["settings"]["motion"]["camera_z"] is choice
         assert worker.coordinator.state()["run"]["phase"] == "complete"
         assert len(worker.gateway.submissions) == 3  # one cup and the existing two final Home queues

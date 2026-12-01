@@ -14,7 +14,7 @@ import uuid
 from cup_inventory import SelectionError, hover_moves
 from handover_plan import (CAMERA_Z_FLOOR, CAMERA_Z_OFFSET, DEPTH_Z_MAX, DEPTH_Z_MIN, PICK_Z, depth_trusted, FLIP_ACCELERATION, FLIP_SPEED,
                            SMOOTH_ACCELERATION, SMOOTH_RAMP, CARRY_MAX_ACC, handover_jobs,
-                           pick_position_problem, pick_tcp_z,
+                           pick_position_problem, pick_tcp_z, LEFT_GAP_CLOSED, left_gripper_position,
                            normalize_phase_speeds, effective_phase_speeds)
 from operator_commands import COMMAND_HELP, START_COMMANDS, STOP_COMMANDS
 from robot_controls import RobotControls, control_plan, valid_speed
@@ -194,6 +194,7 @@ class WebController:
     def _initialize(self):
         try:
             self.session, self.language = self.factory(self)
+            self.session.on_cup_progress = self.observe_cup_progress
             if self._astra_client is not None and self.mode != "demo":
                 self.language.cup_matcher = self._astra_client
             if bool(self.session.robot.dry_run) != (self.mode != "live"):
@@ -246,6 +247,10 @@ class WebController:
             self._worker.submit(self._run, "failover_resume", {"run_id": run_id}, self._generation)
             return True
 
+    def _can_reset_home(self):
+        return (self.mode == "live" and getattr(self.session, "failover", None) is None
+                and callable(getattr(self.session, "reset_home", None)))
+
     def state(self):
         with self._lock:
             if (self._assistant_proposal_source is not None and self._proposal_deadline is not None
@@ -253,6 +258,7 @@ class WebController:
                 self._clear_assistant_source()
                 self._state["revision"] += 1
             result = copy.deepcopy(self._state)
+            result["reset_home_available"] = self._can_reset_home()
             if self._astra_settings is not None and self.mode != "demo":
                 result["saved_cups"]["matcher_enabled"] = bool(
                     result["saved_cups"]["enabled"] and self._astra_settings.status()["configured"])
@@ -278,17 +284,42 @@ class WebController:
             pass
         return None
 
-    def _public_motion(self, capture, cup_id, execution):
+    def _public_motion(self, capture, cup_id, execution, observed=()):
         """Finished step names and when this dashboard first saw each one (time.monotonic,
         the clock of the 3D view's joint readings), so the view can move a cup from
         the table to a gripper at the right moment of its delayed arm playback."""
         with self._lock:
             if capture != self._steps_capture:
                 self._steps_capture, self._steps_seen = capture, {}
-            names = [job.get("name") for job in execution.get("completed_steps", []) if isinstance(job, dict)]
+            # A cup may have several executions in one scan (e.g. hover, then pick).
+            previous = self._steps_seen.get(cup_id)
+            if previous is None or previous[0] is not execution:
+                self._steps_seen[cup_id] = (execution, {})
+            times = self._steps_seen[cup_id][1]
             now = time.monotonic()
-            done_at = {name: self._steps_seen.setdefault((cup_id, name), now) for name in names if isinstance(name, str)}
-            return {"state": execution.get("state"), "completed_steps": names, "done_at": done_at}
+            for job in execution.get("completed_steps", []):
+                if isinstance(job, dict) and isinstance(job.get("name"), str):
+                    times.setdefault(job["name"], now)
+            for name in observed:
+                times.setdefault(name, now)
+            place = execution.get("placement")
+            return {"state": execution.get("state"), "completed_steps": list(times), "done_at": times.copy(),
+                    "placement": ({k: place[k] for k in ("id", "x", "y", "z") if k in place}
+                                  if isinstance(place, dict) else None)}
+
+    def observe_cup_progress(self, capture, cup_id, execution, names):
+        """Publish DONE steps from the active receipt on the joint telemetry clock."""
+        with self._lock:
+            inventory = self._state.get("inventory")
+            seen = self._steps_seen.get(cup_id)
+            if (self._closed or not inventory or inventory["capture"] != capture
+                    or seen is None or seen[0] is not execution):
+                return
+            for cup in inventory["cups"]:
+                if cup["id"] == cup_id:
+                    cup["motion"] = self._public_motion(capture, cup_id, execution, names)
+                    self._state["revision"] += 1
+                    return
 
     def publish_session(self, session=None):
         """Called by the worker after state changes, including persisted job steps."""
@@ -357,7 +388,8 @@ class WebController:
                     reason = "This cup has already been processed from this scan."
                 visible = {key: copy.deepcopy(cup.get(key)) for key in
                            ("id", "confidence", "pixel", "bbox_xyxy", "selectable", "status",
-                            "robot_mm", "diameter")}
+                            "robot_mm", "diameter", "aperture", "neighbour_count",
+                            "grip_clearance", "grip_safe", "rz")}
                 visible.update(selectable=bool(cup.get("selectable")) and not completed,
                                pick_available=bool(cup.get("selectable")) and reason is None,
                                blocked_reason=reason,
@@ -372,6 +404,12 @@ class WebController:
                     visible["pick_z"] = None
                 visible["camera_z"] = session.camera_z
                 visible["depth_rejected"] = bool(session.camera_z) and not depth_trusted(cup)
+                try:
+                    position = left_gripper_position(cup.get("aperture"))
+                    visible["gripper_position_mm"] = position
+                    visible["gripper_opening_mm"] = round(LEFT_GAP_CLOSED + 2 * position, 1)
+                except SelectionError:
+                    visible["gripper_position_mm"] = visible["gripper_opening_mm"] = None
                 cups.append(visible)
                 execution = cup.get("execution")
                 # 3D view: which gripper holds the cup follows from the
@@ -482,7 +520,8 @@ class WebController:
                             "Move the left arm above this cup without gripping."),
                         "expires_in": max(0, remaining)}
             if proposal["camera_z"] and record["action"] in ("goto", "goto_all"):
-                proposal["description"] += (f" Pick height follows the measured cup base plus {CAMERA_Z_OFFSET} mm, "
+                direction = "minus" if CAMERA_Z_OFFSET < 0 else "plus"
+                proposal["description"] += (f" Pick height follows the measured cup base {direction} {abs(CAMERA_Z_OFFSET)} mm, "
                                              f"with a {CAMERA_Z_FLOOR} mm minimum TCP height; a cup base outside "
                                              f"{DEPTH_Z_MIN}..{DEPTH_Z_MAX} mm is not trusted and is gripped at {PICK_Z} mm.")
             if "saved_cup" in record:
@@ -657,6 +696,8 @@ class WebController:
         with self._lock:
             if self._closed or not self._state["ready"]:
                 raise WebError("Controller is not ready.", 503)
+            if operation == "reset_home" and self.mode == "live" and not self._can_reset_home():
+                raise WebError("Reset & home is unavailable for this controller.")
             request_id = payload["request_id"]
             if request_id in self._request_ids:
                 raise WebError("This request was already received; it will not be repeated.")
@@ -926,8 +967,17 @@ class WebController:
             elif (result or {}).get("kind") in ("reply", "clarify"):
                 message = "LLM response — no robot action requested: " + message
             if operation == "confirm" and (result or {}).get("kind") == "result" and self.mode == "live":
-                message = ("Robot reported the sequence complete. Select another available cup or scan again."
-                           if result["action"] in ("goto", "goto_all") else "Robot reported hover complete. Scan again.")
+                if result["action"] == "goto_all":
+                    # The batch result includes confirmed cup count and its
+                    # actual completion reason. Do not replace it with a generic success.
+                    message = result.get("message") or "Batch ended; inspect its result before starting another batch."
+                elif result["action"] == "goto":
+                    message = ("Robot reported the sequence complete. Select another available cup or scan again."
+                               if self.session.scan_usable else
+                               "Robot reported the sequence complete. A fresh scan is required before another pick. "
+                               "Choose Scan workspace to select one cup, or Scan & prepare batch for a new batch.")
+                else:
+                    message = "Robot reported hover complete. Scan again."
             with self._lock:
                 self._check_generation(generation)
                 if (assistant_request_id is not None and (result or {}).get("kind") == "proposal"
@@ -970,18 +1020,18 @@ class WebController:
         self.language.cancel()
         if self.mode != "live":
             return {"message": "Preview mode: Reset & home sent nothing to the robot."}
-        runner = getattr(self.session, "reset_home", None)
-        if not callable(runner):
-            raise SelectionError("Reset & home is not available in this mode. Use gatewayctl.py reset-home.")
-        message = runner()
+        self._check_generation(generation)
+        if not self._can_reset_home():
+            raise SelectionError("Reset & home is unavailable for this controller.")
+        message = self.session.reset_home()
         self.event(message)
         # Clear every pending action: the failed/stopped batch and its recovery block, the
         # latched stop, any pick or robot-control preview. Placement records stay (next scan rechecks).
-        self.session.acknowledge_recovery()
-        self.session.batch_progress = None
-        self.controls.cancel()
         with self._lock:
             self._check_generation(generation)
+            self.session.acknowledge_recovery()
+            self.session.batch_progress = None
+            self.controls.cancel()
             self._proposal_deadline = None
             self._control_deadline = None
             self._state["robot_controls"]["proposal"] = None

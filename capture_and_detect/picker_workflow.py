@@ -186,7 +186,7 @@ class Detector:
         return objects, annotated
 
     def describe(self, name, confidence, mask, depth):
-        """V4 coordinates: eroded-mask median per frame, mean of available depths."""
+        """Central-mask median per frame, then mean of available depths."""
         ys, xs = np.nonzero(mask)
         u, v = float(xs.mean()), float(ys.mean())
         depth_scale, depth_offset = depth_parameters(self.calibration)
@@ -789,7 +789,7 @@ def main(argv=None):
     parser.add_argument("--depth-frames", type=int, choices=range(1, 10), default=DEFAULT_DEPTH_FRAMES,
                         help="Fresh frames averaged for cup coordinates (default 5; 1 disables averaging); grid checks use raw aligned depth")
     parser.add_argument("--camera-z", dest="camera_z", action="store_true", default=True,
-                        help="Use measured cup-base Z + 20 mm for picking, 40 mm minimum (DEFAULT)")
+                        help="Use measured cup-base Z minus 30 mm for picking, 40 mm minimum (DEFAULT)")
     parser.add_argument("--fixed-z", dest="camera_z", action="store_false",
                         help="Use the fixed pick height instead of the camera depth")
     parser.add_argument("--dry-run", action="store_true", help="Preview the entire RWS sequence; no control acquisition or robot commands")

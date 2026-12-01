@@ -55,6 +55,19 @@ struct Settings {
     long long camera_rgb_width = 1920;
     long long camera_rgb_height = 1080;
 
+    //
+    // Undistort CAM_A on the camera, so /camera/rgb and the aligned
+    // /camera/depth are pinhole images: /camera/intrinsics is then
+    // all a client needs and /camera/distortion gives zeros.
+    //
+    bool camera_undistort = true;
+
+    //
+    // The OAK-D Pro's IR dot projector, 0 (off) .. 1: the dots give
+    // plain surfaces texture for the stereo depth.
+    //
+    double camera_ir_dot_intensity = 0.8;
+
     double camera_max_frame_age_seconds = 5.0;
 
     //

@@ -99,6 +99,7 @@ class QueueRobotClient(RobotClient):
     QUEUE_TIMEOUT = 300.0
     QUEUE_POLL = 0.3
     supports_queue_callbacks = True
+    supports_queue_progress = True
 
     def __init__(self, api, headers, dry_run=False):
         super().__init__(api, headers, dry_run=dry_run)
@@ -111,18 +112,63 @@ class QueueRobotClient(RobotClient):
         self._receipt_cancel = threading.Event()
         self._completed_in_process = set()
         self._acknowledged_idle_errors = {}
+        self._acknowledged_idle_queue = None
+        self._acknowledged_idle_submission = None
 
     def latch_stop(self):
         super().latch_stop()
         self._acknowledged_idle_errors = {}
 
     def _post(self, endpoint, *, move=None, allow_conflict=False):
-        # An inspected old arm result is valid only before the next dispatch.
-        # Keep it through repeated idle checks and lease renewal/reacquisition.
-        if endpoint == QUEUE_ENDPOINT or endpoint in {
-                self.MOVE_ENDPOINT, self.PATH_ENDPOINT, self.HOME_ENDPOINT, self.GRIPPER_ENDPOINT}:
-            self._acknowledged_idle_errors = {}
-        return super()._post(endpoint, move=move, allow_conflict=allow_conflict)
+        # Only a command to the inspected arm replaces its old result. Bind
+        # untouched-arm acknowledgements to this exact local submission, so
+        # unrelated/external work cannot inherit inspection permission.
+        motion = endpoint == QUEUE_ENDPOINT or endpoint in {
+                self.MOVE_ENDPOINT, self.PATH_ENDPOINT, self.HOME_ENDPOINT, self.GRIPPER_ENDPOINT}
+        if motion:
+            remaining = {}
+            submission = None
+            if endpoint == QUEUE_ENDPOINT and self._acknowledged_idle_errors:
+                steps = move.get("steps", []) if isinstance(move, dict) else []
+                if steps:
+                    arms = {step["body"]["arm"] for step in steps}
+                    remaining = {arm: result for arm, result in self._acknowledged_idle_errors.items()
+                                 if arm not in arms}
+                    submission = (self._lease_client_id, self._signature(steps, submitted=True))
+            self._acknowledged_idle_errors = remaining
+            self._acknowledged_idle_queue = None
+            self._acknowledged_idle_submission = submission
+        try:
+            response = super()._post(endpoint, move=move, allow_conflict=allow_conflict)
+        except BaseException:
+            if motion:
+                self._acknowledged_idle_errors = {}
+            raise
+        if motion and response[0].get("accepted") is not True:
+            # C++ returns HTTP 202 with the queue snapshot, not an "accepted"
+            # flag. Match that snapshot to the submitted jobs. Completion and
+            # Home joint checks still happen separately in the execution loop.
+            confirmed_submission = False
+            if endpoint == QUEUE_ENDPOINT and "accepted" not in response[0]:
+                try:
+                    snapshot = self._validate_queue_status(response[0])
+                    confirmed_submission = (
+                        snapshot["state"] in {"running", "done"}
+                        and snapshot.get("owner") == self._lease_client_id
+                        and self._signature(snapshot["steps"]) ==
+                        self._signature(move["steps"], submitted=True))
+                except RobotCommandError:
+                    pass
+            if not confirmed_submission:
+                self._acknowledged_idle_errors = {}
+        return response
+
+    def _inspection_matches_queue(self, status):
+        if status == self._acknowledged_idle_queue:
+            return True
+        return (status["state"] in {"running", "done"}
+                and self._acknowledged_idle_submission ==
+                (status.get("owner"), self._signature(status["steps"])))
 
     @property
     def lease_client_id(self):
@@ -130,7 +176,7 @@ class QueueRobotClient(RobotClient):
 
     @property
     def has_acknowledged_idle_errors(self):
-        """This process inspected old arm errors that the next dispatch replaces."""
+        """This process inspected old errors not yet replaced by that arm's next command."""
         return bool(self._acknowledged_idle_errors)
 
     def _record_lease(self, reply, response_headers):
@@ -481,7 +527,7 @@ class QueueRobotClient(RobotClient):
         # metadata-only retry cannot confirm an observed gateway submission.
         self._reject_prepared(record, require_confirmation=True)
 
-    def _observe_receipt(self, record, *, wait):
+    def _observe_receipt(self, record, *, wait, on_queue=None):
         coordinator, _, path = self._batch_binding
         while True:
             previous = copy.deepcopy(record)
@@ -525,6 +571,10 @@ class QueueRobotClient(RobotClient):
             record["state"] = state
             if record != previous:
                 self._write_pending(path, record)
+            if on_queue is not None and queue is not None and (
+                    state == "pending" and queue["state"] == "running"
+                    or state in {"done", "failed", "cancelled"}):
+                on_queue(queue)
             if state in {"done", "failed", "cancelled", "not_submitted"} or not wait:
                 return copy.deepcopy(record)
             self._receipt_cancel.wait(self.QUEUE_POLL)
@@ -669,7 +719,9 @@ class QueueRobotClient(RobotClient):
         return result.get("accepted") is False and result.get("message") == "ERR move failed"
 
     def recover_failed_queue(self, *, expected_queue, archive_dir, acknowledged):
-        """Clear one inspected terminal queue, retaining its original evidence.
+        """Acknowledge terminal arm errors and archive the inspected queue.
+
+        Failed/cancelled queues are cleared; successful queue history is kept.
 
         The caller guards shared coordinator/pending state and holds a primary
         lease. This operation never acquires control, moves an arm, resets RAPID,
@@ -677,9 +729,11 @@ class QueueRobotClient(RobotClient):
         """
         if acknowledged is not True:
             raise RobotCommandError("Inspect both stationary arms and the cup before acknowledging queue recovery.")
-        expected = copy.deepcopy(self._validate_queue_status(expected_queue, inspection=True))
-        if expected["state"] not in {"failed", "cancelled", "idle"}:
-            raise RobotCommandError("Only an inspected failed, cancelled, or already idle queue can be recovered.")
+        expected = copy.deepcopy(self._validate_queue_status(
+            expected_queue, inspection=True, completed_history=True))
+        if expected["state"] not in {"failed", "cancelled", "idle", "done"}:
+            raise RobotCommandError("Only an inspected failed, cancelled, idle, or completed queue can be recovered.")
+        clear_required = expected["state"] in {"failed", "cancelled"}
         if any(step["state"] == "running" for step in expected["steps"]):
             raise RobotCommandError("A queue step is still running; wait before recovery.")
         if not self._execution_lock.acquire(blocking=False):
@@ -711,7 +765,7 @@ class QueueRobotClient(RobotClient):
             evidence = {"schema_version": 1, "acknowledged": True,
                         "recorded_at": datetime.now(timezone.utc).isoformat(),
                         "state": "prepared", "queue": expected, "arms": arms,
-                        "clear_requested": expected["state"] != "idle"}
+                        "clear_requested": clear_required}
             self._write_pending(archive, evidence)
             self.check_lease()
             # Recheck after durable storage: a changed queue is never cancelled
@@ -719,7 +773,7 @@ class QueueRobotClient(RobotClient):
             if self.inspection_queue_status() != expected:
                 raise RobotCommandError("Gateway queue changed; review it again before recovery.")
             self.check_lease()
-            if expected["state"] != "idle":
+            if clear_required:
                 response = None
                 try:
                     response = requests.delete(f"{self.api}{QUEUE_ENDPOINT}", headers=self.headers,
@@ -732,23 +786,27 @@ class QueueRobotClient(RobotClient):
                     if response is not None:
                         response.close()
             self.check_lease()
-            if self.queue_status()["state"] != "idle":
+            observed = self.queue_status(completed_history=True)
+            if (clear_required and observed["state"] != "idle"
+                    or not clear_required and observed != expected):
                 raise RobotCommandError("Gateway did not confirm an idle queue after recovery; the clear request was not retried.")
             evidence.update(state="recovered", recovered_at=datetime.now(timezone.utc).isoformat())
             self._write_pending(archive, evidence)
             self.check_lease()
             self._acknowledged_idle_errors = {arm: result for arm, result in arms.items()
                                               if self._terminal_arm_error(result)}
+            self._acknowledged_idle_queue = copy.deepcopy(observed)
+            self._acknowledged_idle_submission = None
             # Stop is intentionally lock-free; do not retain permission if it
             # arrived between the final lease check and recording the evidence.
             if self.stop_requested:
                 self._acknowledged_idle_errors = {}
                 self._check_stop()
-            return {"dry_run": False, "cleared": expected["state"] != "idle", "queue_state": "idle",
+            return {"dry_run": False, "cleared": clear_required, "queue_state": observed["state"],
                     "archive": str(archive), "acknowledged_arm_errors": list(self._acknowledged_idle_errors),
                     "message": ("Inspection acknowledged. Saved gateway failure cleared. No movement sent. Scan again."
-                                if expected["state"] != "idle" else
-                                "Inspection acknowledged. Gateway queue is idle. No movement sent. Scan again.")}
+                                if clear_required else
+                                "Inspection acknowledged. Existing queue history preserved. No movement sent. Scan again.")}
         finally:
             self._execution_lock.release()
 
@@ -768,7 +826,7 @@ class QueueRobotClient(RobotClient):
             self.check_lease()
             status = self.queue_status(completed_history=True)
             self.check_lease()
-            if status["state"] != "idle":
+            if not self._inspection_matches_queue(status):
                 self._acknowledged_idle_errors = {}
             if status["state"] in {"failed", "cancelled"}:
                 raise RobotCommandError(f"Gateway queue is {status['state']}; inspect both arms and the cup before recovery.")
@@ -776,17 +834,24 @@ class QueueRobotClient(RobotClient):
                 for arm in ("left", "right"):
                     self.check_lease()
                     result = self._get_object(f"/robot/rws/status?arm={arm}")
-                    if (status["state"] == "idle" and self._terminal_arm_error(result)
+                    if (self._terminal_arm_error(result)
                             and self._acknowledged_idle_errors.get(arm) == result):
                         continue  # Inspected old failure remains a failure, not DONE.
                     self._acknowledged_idle_errors.pop(arm, None)
                     if result.get("accepted") is not True or result.get("message") not in {"DONE", "BUSY"}:
+                        if self._terminal_arm_error(result):
+                            raise RobotCommandError(
+                                f"The {arm} arm has no confirmed idle state: an earlier failed-move result remains. Inspect both arms "
+                                "and use Unblock failed batch before trying again.")
                         raise RobotCommandError(f"The {arm} arm did not report a confirmed idle or busy state.")
                     if result["message"] == "BUSY":
                         self._acknowledged_idle_errors = {}
                         break
                 else:
                     self.check_lease()
+                    if self._acknowledged_idle_errors:
+                        self._acknowledged_idle_queue = copy.deepcopy(status)
+                        self._acknowledged_idle_submission = None
                     return status
             if time.monotonic() >= deadline:
                 raise RobotCommandError("Timed out waiting for the previous gateway movement; no new commands were sent.")
@@ -804,7 +869,12 @@ class QueueRobotClient(RobotClient):
                  step["group"]) for step in steps]
 
     def execute_jobs(self, jobs, before_send=None, after_done=None, *,
-                     before_queue=None, after_queue=None):
+                     before_queue=None, after_queue=None, on_progress=None):
+        """on_progress receives cumulative DONE names during coordinated cup execution.
+
+        It is for display only. Durable completion callbacks still run at the
+        existing barriers. Unbound queues already call after_done as steps finish.
+        """
         if not isinstance(jobs, list):
             raise RobotCommandError("Provide a list of named RWS jobs.")
         jobs = [self._validate_job(job) for job in jobs]
@@ -845,7 +915,7 @@ class QueueRobotClient(RobotClient):
                     self._execute_queue([jobs[index]], [index], before_send, after_done)
             else:
                 self._execute_queue(jobs, list(range(len(jobs))), before_send, after_done,
-                                    before_queue=before_queue, after_queue=after_queue)
+                                    before_queue=before_queue, after_queue=after_queue, on_progress=on_progress)
         finally:
             renewal_stop.set()
             try:
@@ -857,11 +927,11 @@ class QueueRobotClient(RobotClient):
                 self._execution_lock.release()
 
     def _execute_queue(self, jobs, original_indices, before_send, after_done, *,
-                       before_queue=None, after_queue=None):
+                       before_queue=None, after_queue=None, on_progress=None):
         """Submit one indivisible cup or one verified Home under the caller's lease."""
         if self._batch_binding is not None:
             return self._execute_bound_queue(jobs, original_indices, before_send, after_done,
-                                             before_queue=before_queue, after_queue=after_queue)
+                                             before_queue=before_queue, after_queue=after_queue, on_progress=on_progress)
         self.check_lease()
         # Never silently replace or clear another queue. The gateway remains
         # the final atomic arbiter if another actor changes it after this read.
@@ -953,7 +1023,7 @@ class QueueRobotClient(RobotClient):
         return None
 
     def _execute_bound_queue(self, jobs, original_indices, before_send, after_done, *,
-                             before_queue=None, after_queue=None):
+                             before_queue=None, after_queue=None, on_progress=None):
         coordinator, run_id, path = self._batch_binding
         if self._receipt_cancel.is_set():
             raise QueueWaitCancelled("Local queue waiting was cancelled before submission.")
@@ -1044,13 +1114,26 @@ class QueueRobotClient(RobotClient):
                 raise QueueNotSubmitted("Gateway refused this queue; no retry was sent.")
         # Deliberately no lease checks here: the gateway owns an accepted cup.
         # A successor may already own control and archive our DONE receipt.
-        result = self._observe_receipt(record, wait=True)
+        indices = {f"q{submission_id}_{index}_{job['name'][:32]}": index for index, job in enumerate(jobs)}
+        seen_done = set()
+
+        def report_progress(queue):
+            names = tuple(jobs[indices[step["name"]]]["name"] for step in queue["steps"] if step["state"] == "done")
+            if seen_done < set(names):
+                seen_done.update(names)
+                try:
+                    on_progress(names)
+                except Exception:
+                    # The 3D view is an observer. A display error cannot stop
+                    # receipt collection, retry a submission, or affect recovery.
+                    pass
+
+        result = self._observe_receipt(record, wait=True, on_queue=report_progress if on_progress is not None else None)
         if result["state"] == "not_submitted":
             raise QueueNotSubmitted("Coordinator confirmed this queue was not submitted; no retry was sent.")
         if result["state"] not in {"done", "failed", "cancelled"}:
             raise RobotCommandError("This queue remains unknown after inspected retirement; no completion callback was replayed.")
         queue = result["queue"]
-        indices = {f"q{submission_id}_{index}_{job['name'][:32]}": index for index, job in enumerate(jobs)}
         if aggregate and after_queue is not None and result["state"] == "done":
             # The whole accepted cup is now confirmed. Record one durable
             # attempt before updating the caller's journal in one transaction.
