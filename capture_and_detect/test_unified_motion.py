@@ -105,9 +105,7 @@ class UnifiedMotionTests(unittest.TestCase):
                 self.assertEqual(body["rz"], 135)
             if "speed" in body:
                 self.assertLessEqual(body["speed"], 50)
-        # A return from y>=400 needs no movement back toward that line.
-        self.assertNotIn("left_home_lateral", [job["name"] for job in
-                         left_only_jobs(dict(self.cup, y=420), home_after_cup=True)])
+        # (A cup at y>=400, which needs no lateral return, is now outside the taped pick area.)
 
     def test_client_accepts_every_planned_job_in_both_modes(self):
         for jobs in (self.transfer(), left_only_jobs(self.cup)):

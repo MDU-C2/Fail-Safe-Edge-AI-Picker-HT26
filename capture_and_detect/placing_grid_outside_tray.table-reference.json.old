@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "kind": "placement_table_reference",
+  "units": "mm",
+  "identity": {
+    "calibration_sha256": "48cd9fe650502ef6b182e758bc984991a24680740c3be81418c913f2c663917c",
+    "scale": 0.9546800114864896,
+    "rotation": [
+      [
+        0.02386866074385192,
+        0.9993424266285347,
+        0.027294713306544635
+      ],
+      [
+        0.9997136638952624,
+        -0.023906053559406747,
+        0.001044425355928249
+      ],
+      [
+        0.0016962474478206353,
+        0.027261968810163583,
+        -0.9996268842929297
+      ]
+    ],
+    "translation": [
+      571.6651460619903,
+      67.38326362970929,
+      780.8365318803147
+    ],
+    "tag_offset_mm": [
+      -122.0,
+      0.0,
+      40.0
+    ],
+    "intrinsics": {
+      "width": 1920,
+      "height": 1080,
+      "fx": 1102.736083984375,
+      "fy": 1102.7359619140625,
+      "cx": 934.436279296875,
+      "cy": 537.1777954101562
+    },
+    "locations": [
+      {
+        "id": 2,
+        "x": 350.0,
+        "y": -260.0,
+        "z": 230.0
+      },
+      {
+        "id": 3,
+        "x": 450.0,
+        "y": -260.0,
+        "z": 230.0
+      },
+      {
+        "id": 4,
+        "x": 550.0,
+        "y": -260.0,
+        "z": 230.0
+      },
+      {
+        "id": 5,
+        "x": 650.0,
+        "y": -260.0,
+        "z": 230.0
+      },
+      {
+        "id": 8,
+        "x": 350.0,
+        "y": -380.0,
+        "z": 230.0
+      },
+      {
+        "id": 9,
+        "x": 450.0,
+        "y": -380.0,
+        "z": 230.0
+      },
+      {
+        "id": 10,
+        "x": 550.0,
+        "y": -380.0,
+        "z": 230.0
+      }
+    ],
+    "cell_size_mm": 90.0,
+    "table_z_mm": 0.0
+  },
+  "source": {
+    "calibration_note": "New scale, rotation, translation and intrinsics from calibration.json session_20261126_132106. Existing grid-specific tag offset [-122, 0, 40] retained; source calibration.json remains unchanged. This retains grid assessment geometry conventions and does not change pick-height handling.",
+    "calibration_session": "session_20261126_132106",
+    "capture": "camera-recalibration-20261126",
+    "depth_processing": "Median of all 15 fresh depth frames, collected in three five-frame bursts. Pixels invalid in any frame remain invalid. Every burst independently passed empty-cell checks without a table reference or cup pixel exclusions.",
+    "depth_sha256": "722211a31966881ef8a88260a2b2a11ffed0f08dddd2b13dd97ab1d1396f05db",
+    "depth_source_sequences": [
+      27609,
+      27610,
+      27611,
+      27612,
+      27613,
+      27618,
+      27619,
+      27620,
+      27621,
+      27622,
+      27624,
+      27625,
+      27626,
+      27627,
+      27628
+    ],
+    "frame_sequences": [
+      27613,
+      27622,
+      27628
+    ],
+    "grid_tag_offset_preserved_from_previous_grid_profile": [
+      -122,
+      0.0,
+      40.0
+    ],
+    "operator_confirmed_empty": true,
+    "source_calibration_sha256": "56f786beddb4731bfe1c8a450d4d24ec52525db2635d2ade103dde217496ecd2"
+  },
+  "plane_z_mm": [
+    0.0433218587994181,
+    0.018032064604401193,
+    -13.648950272107703
+  ],
+  "fit": {
+    "sample_count": 103915,
+    "bin_count": 15239,
+    "inlier_bin_count": 15239,
+    "rms_mm": 4.635240431384991,
+    "max_cell_residual_p99_mm": 11.17612400589221
+  }
+}
