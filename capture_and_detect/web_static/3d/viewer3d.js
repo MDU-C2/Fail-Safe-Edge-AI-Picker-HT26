@@ -46,9 +46,10 @@ const overlayBadge = document.getElementById("scene-badge-overlay");
 const scenePanel = host?.closest(".scene-panel");
 const cupToggle = document.getElementById("scene-show-cups");
 const gridToggle = document.getElementById("scene-show-grid");
+const trayToggle = document.getElementById("scene-show-tray");
 
 let started = false;
-let renderer, scene, camera, controls, model, cupLayer, labelLayer, gridLayer, tableZ = 0;
+let renderer, scene, camera, controls, model, cupLayer, labelLayer, gridLayer, trayLayer, tableZ = 0;
 let running = false, poseTimer = null, sceneTimer = null, lastFrame = 0;
 let animationFrame = null;
 let pollGeneration = 0;
@@ -244,6 +245,7 @@ function acceptScene(state) {
   }
   syncCups(state?.inventory, state?.motion?.tag_offset_mm);
   renderGrid(state?.placement_grid, tableZ);
+  renderTray(state?.inventory?.tray, tableZ);
 }
 
 function describePose() {
@@ -449,6 +451,51 @@ function renderGrid(grid, tableZ) {
 
 // ------------------------------------------------------------ polling ----
 
+// Dishwasher tray from tray.json (sent with the inventory): see-through walls
+// along its corners and the pin rows as thin rods. The rods show where a cup gets
+// the across-the-row grip (pick_order.set_web_grips, tray.py).
+let trayKey = "";
+function renderTray(tray, tableZ) {
+  const key = tray ? JSON.stringify(tray) : "";
+  if (key === trayKey) return;
+  trayKey = key;
+  clearLayer(trayLayer);
+  if (!tray?.corners?.length) return;
+  const wallH = (tray.wall_height_mm || 100) / 1000;
+  const wallMaterial = new MeshStandardMaterial({ color: "#9aa3ab", metalness: 0.4, roughness: 0.5,
+    transparent: true, opacity: 0.35, side: DoubleSide, depthWrite: false });
+  tray.corners.forEach((a, i) => {
+    const b = tray.corners[(i + 1) % tray.corners.length];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) / 1000;
+    const wall = new Mesh(new PlaneGeometry(length, wallH), wallMaterial);
+    wall.rotation.order = "ZXY";
+    wall.rotation.set(Math.PI / 2, 0, Math.atan2(b[1] - a[1], b[0] - a[0]));
+    wall.position.set((a[0] + b[0]) / 2000, (a[1] + b[1]) / 2000, tableZ + wallH / 2);
+    trayLayer.add(wall);
+  });
+  const pinH = (tray.pin_height_mm || 60) / 1000;
+  const spacing = tray.pin_spacing_mm || 30;
+  const pinMaterial = new MeshStandardMaterial({ color: "#c0392b", metalness: 0.3, roughness: 0.5 });
+  const zoneMaterial = new MeshStandardMaterial({ color: "#e74c3c", transparent: true, opacity: 0.18, depthWrite: false });
+  const pinGeometry = new CylinderGeometry(0.002, 0.002, pinH, 8);
+  for (const row of tray.pin_rows || []) {
+    const [x1, y1] = row.start, [x2, y2] = row.end;
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const count = Math.max(2, Math.round(length / spacing) + 1);
+    for (let i = 0; i < count; i++) {
+      const s = i / (count - 1);
+      const pin = new Mesh(pinGeometry, pinMaterial);
+      pin.rotation.x = Math.PI / 2;               // cylinders stand along y; z is up here
+      pin.position.set((x1 + s * (x2 - x1)) / 1000, (y1 + s * (y2 - y1)) / 1000, tableZ + pinH / 2);
+      trayLayer.add(pin);
+    }
+    const zone = new Mesh(new PlaneGeometry(length / 1000, 2 * (row.half_width_mm || 15) / 1000), zoneMaterial);
+    zone.rotation.z = Math.atan2(y2 - y1, x2 - x1);
+    zone.position.set((x1 + x2) / 2000, (y1 + y2) / 2000, tableZ + 0.001);
+    trayLayer.add(zone);
+  }
+}
+
 async function pollPose(generation) {
   if (!running || generation !== pollGeneration) return;
   try {
@@ -582,11 +629,12 @@ async function start() {
   const grid = new GridHelper(1.6, 16, "#c9cec9", "#dde1dd");
   grid.rotation.x = Math.PI / 2;
   grid.position.set(0.35, 0, tableZ + 0.0005);
-  cupLayer = new Group(); gridLayer = new Group(); labelLayer = new Group();
-  scene.add(table, grid, model.robot, gridLayer, cupLayer, labelLayer);
+  cupLayer = new Group(); gridLayer = new Group(); labelLayer = new Group(); trayLayer = new Group();
+  scene.add(table, grid, model.robot, gridLayer, trayLayer, cupLayer, labelLayer);
 
   cupToggle?.addEventListener("change", () => setCupsVisible(cupToggle.checked));
   gridToggle?.addEventListener("change", () => { gridLayer.visible = gridToggle.checked; });
+  trayToggle?.addEventListener("change", () => { trayLayer.visible = trayToggle.checked; });
   resetButton?.addEventListener("click", resetView);
   new ResizeObserver(resize).observe(host);
   setRunning(!panel.hidden && document.visibilityState === "visible");

@@ -1,0 +1,12 @@
+{
+  "about": "Dishwasher tray on the taped pick area, robot base frame (wobj0), mm. Measured 2026-12-01 from rgb_20261201_110929_785820_between_cups_grid.jpg with calibration/calibration_grid.json (table plane z = 0). The tray is put back on the black tape, so this stays valid; measure again if the camera or the tape moves.",
+  "corners": [[268, -147], [280, 374], [747, 372], [734, -164]],
+  "wall_height_mm": 100,
+  "pin_rows": [
+    {"name": "left",   "start": [272, 40],  "end": [704, 29],  "half_width_mm": 19},
+    {"name": "middle", "start": [282, 176], "end": [718, 168], "half_width_mm": 15},
+    {"name": "right",  "start": [284, 258], "end": [720, 253], "half_width_mm": 17}
+  ],
+  "pin_height_mm": 60,
+  "pin_spacing_mm": 30
+}

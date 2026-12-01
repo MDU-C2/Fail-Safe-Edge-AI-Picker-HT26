@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pick_order import set_web_grips
+from tray import load_tray
 
 # Preserve the existing Python client's XY limits. These are only a coarse filter;
 # the deployed robot controller must still validate reachability and motion.
@@ -130,7 +131,7 @@ def set_grip_geometry(cups, objects):
 
 
 def build_inventory(objects, *, capture_id, frame, calibration_id, gateway, images, model,
-                    tag_offset=(0, 0, 0)):
+                    tag_offset=(0, 0, 0), tray=None):
     """One supported CUP BASE is one cup, as in V4's main picker.
 
     Parent CUPs and handles/height supply acceptance evidence, not a uniqueness
@@ -183,7 +184,8 @@ def build_inventory(objects, *, capture_id, frame, calibration_id, gateway, imag
                    status="available" if reason is None else "blocked")
         cups.append(cup)
     set_grip_geometry(cups, objects)
-    set_web_grips(cups)   # pick_order.py: rotate away from neighbours, opening per cup
+    tray = load_tray() if tray is None else tray     # tray.json; tray={} = no tray
+    set_web_grips(cups, tray=tray)   # pick_order.py: away from neighbours, across pin rows, parallel to tray walls
     cups.sort(key=lambda cup: tuple(cup["pixel"][axis] if finite_number(cup["pixel"][axis])
                                    else math.inf for axis in ("u", "v")))
     for cup_id, cup in enumerate(cups, 1):
@@ -205,6 +207,7 @@ def build_inventory(objects, *, capture_id, frame, calibration_id, gateway, imag
         "model": model,
         "images": images,
         "cups": cups,
+        "tray": tray or None,                       # for the 3D view
     }
 
 

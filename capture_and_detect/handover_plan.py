@@ -15,9 +15,11 @@ from placing_grid import validate_place
 # Pick/travel heights refer to the left gripper TCP. All fixed poses below refer
 # to tool0 (the flange), so calibration offsets must not be added to them.
 CUP_Z_MIN, CUP_Z_MAX = -30, 150
-PICK_Z = 70
+PICK_Z = 95                 # fixed grip TCP height; 95 since cups stand in the tray (2026-12-01, was 70 on the bare table)
 CAMERA_Z_OFFSET = -30
-CAMERA_Z_FLOOR = 40
+CAMERA_Z_FLOOR = 85         # camera-depth grip never below this: tray pin tops (~60 mm) + 25 mm (2026-12-01, was 40)
+DEPTH_Z_MIN, DEPTH_Z_MAX = 90, 180   # a cup top in the tray reads ~110..160 mm; outside this the depth is
+                                     # wrong (clear plastic: the camera sees the tray floor) -> PICK_Z instead
 LEFT_LIFT = 35
 LEFT_TOP = 690
 HANDOVER_X = 350
@@ -166,7 +168,14 @@ def pick_tcp_z(cup, *, camera_z=False):
         return PICK_Z
     if not isinstance(cup, dict) or not finite_number(cup.get("z")):
         raise SelectionError("Camera-height picking requires a finite cup base height")
+    if not depth_trusted(cup):
+        return PICK_Z                                   # depth rejected: fixed safe height
     return max(CAMERA_Z_FLOOR, round(cup["z"] + CAMERA_Z_OFFSET, 1))
+
+
+def depth_trusted(cup):
+    """True when the cup's camera z is a believable cup top (DEPTH_Z_MIN..DEPTH_Z_MAX)."""
+    return isinstance(cup, dict) and finite_number(cup.get("z")) and DEPTH_Z_MIN <= cup["z"] <= DEPTH_Z_MAX
 
 
 def _pick_geometry(cup, tag_offset, *, camera_z=False, travel_z=TRAVEL_Z):

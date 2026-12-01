@@ -126,7 +126,7 @@ class CupSelectionTests(unittest.TestCase):
         self.assertEqual(robot.jobs, jobs)
         geometry = original["cups"][0]["last_verification"]["grip_geometry"]
         self.assertEqual(geometry, {"diameter": 50, "aperture": 90, "rz": 90,
-                                    "has_handle": True, "pick_tcp_z_mm": 70})
+                                    "has_handle": True, "pick_tcp_z_mm": 95})   # PICK_Z 95 (tray)
 
     def test_later_camera_geometry_is_not_requested_or_substituted(self):
         fresh = inventory(capture="unused", sequence=11)

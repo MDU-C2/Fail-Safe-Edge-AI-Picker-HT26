@@ -12,7 +12,7 @@ import time
 import uuid
 
 from cup_inventory import SelectionError, hover_moves
-from handover_plan import (CAMERA_Z_FLOOR, CAMERA_Z_OFFSET, FLIP_ACCELERATION, FLIP_SPEED,
+from handover_plan import (CAMERA_Z_FLOOR, CAMERA_Z_OFFSET, DEPTH_Z_MAX, DEPTH_Z_MIN, PICK_Z, depth_trusted, FLIP_ACCELERATION, FLIP_SPEED,
                            SMOOTH_ACCELERATION, SMOOTH_RAMP, CARRY_MAX_ACC, handover_jobs,
                            pick_position_problem, pick_tcp_z,
                            normalize_phase_speeds, effective_phase_speeds)
@@ -371,6 +371,7 @@ class WebController:
                 except SelectionError:
                     visible["pick_z"] = None
                 visible["camera_z"] = session.camera_z
+                visible["depth_rejected"] = bool(session.camera_z) and not depth_trusted(cup)
                 cups.append(visible)
                 execution = cup.get("execution")
                 # 3D view: which gripper holds the cup follows from the
@@ -482,7 +483,8 @@ class WebController:
                         "expires_in": max(0, remaining)}
             if proposal["camera_z"] and record["action"] in ("goto", "goto_all"):
                 proposal["description"] += (f" Pick height follows the measured cup base plus {CAMERA_Z_OFFSET} mm, "
-                                             f"with a {CAMERA_Z_FLOOR} mm minimum TCP height.")
+                                             f"with a {CAMERA_Z_FLOOR} mm minimum TCP height; a cup base outside "
+                                             f"{DEPTH_Z_MIN}..{DEPTH_Z_MAX} mm is not trusted and is gripped at {PICK_Z} mm.")
             if "saved_cup" in record:
                 proposal["saved_cup"] = copy.deepcopy(record["saved_cup"])
                 proposal["saved_cup"]["thumbnail_url"] = f"/api/saved-image/{record['saved_cup']['id']}"
