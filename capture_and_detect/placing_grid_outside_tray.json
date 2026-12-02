@@ -1,6 +1,14 @@
 {
-  "description": "7-position layout outside the marked tray. P1/P6/P7/P11/P12 omitted. P2-P5 and P8-P10 retain their existing centres and 90 mm cell size. Fresh camera verification is required before use.",
+  "description": "8-position layout outside the marked tray. P5 removed; P1 and P7 extend the P2/P8 side by 100 mm. Existing centres, 90 mm cells and Z230 retained. New cells remain blocked until a fresh camera observation verifies them.",
   "locations": [
+    {
+      "id": 1,
+      "x": 250,
+      "y": -260,
+      "z": 230,
+      "occupied": false,
+      "vision_blocked": true
+    },
     {
       "id": 2,
       "x": 350,
@@ -23,11 +31,12 @@
       "occupied": true
     },
     {
-      "id": 5,
-      "x": 650,
-      "y": -260,
+      "id": 7,
+      "x": 250,
+      "y": -380,
       "z": 230,
-      "occupied": true
+      "occupied": false,
+      "vision_blocked": true
     },
     {
       "id": 8,
