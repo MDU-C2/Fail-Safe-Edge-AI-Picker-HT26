@@ -125,8 +125,10 @@ Each service needs its own persistent state directory containing:
 
 - `calibration.json`: the validated grid calibration, copied from
   `calibration/calibration_grid.json` for the current profile.
-- `placing-grid.json` and `placing-grid.table-reference.json`: the paired seven-cell
-  layout and frozen empty-table reference. Preserve occupied/reserved records.
+- `placing-grid.json`: the six-cell outside-tray layout (P2–P4 and P8–P10),
+  with occupied/reserved records preserved. The current hand-eye profile has no
+  `placing-grid.table-reference.json`; a reference is optional for other profiles
+  and must match their calibration and geometry.
 - `gateway-token`: the existing gateway credential; this is separate from the
   device-service access token below.
 - `captures/`, including any existing `robot_recovery.json` and capture history.
@@ -223,8 +225,7 @@ run the Mac picker inside the dashboard. Replace only the `mac` entry above:
   "runtime_paths": {
     "placing_grid": "/existing/capture_and_detect/placing_grid_outside_tray.json",
     "output": "/existing/capture_and_detect/Data/Detections",
-    "calibration": "/existing/calibration/calibration_grid.json",
-    "table_reference": "/existing/capture_and_detect/placing_grid_outside_tray.table-reference.json"
+    "calibration": "/existing/calibration/calibration_grid.json"
   }
 }
 ```
@@ -232,8 +233,11 @@ run the Mac picker inside the dashboard. Replace only the `mac` entry above:
 Keep the existing Pi/Lynx entries and `state_file`. The optional `runtime_paths`
 reuses an existing direct Mac dashboard's grid, captures, recovery journal and
 saved-cup library. Without it, the standard files in `state_dir` are used.
-The table-reference filename must correspond to the placement-grid filename.
-All devices still need matching geometry, calibration and table reference.
+Omitting `table_reference` uses the sibling path beside the grid. For the current
+profile that file is absent.
+For a profile with a validated frozen reference, its filename must correspond to
+the placement-grid filename. All devices need matching geometry, calibration and
+reference-presence settings.
 The local computer uses one saved snapshot without per-cup captures or image-age
 expiry. Updated remote services use the same snapshot workflow. `GATEWAY_TOKEN` supplies the local computer credential when
 set; otherwise the existing state-directory token is used.

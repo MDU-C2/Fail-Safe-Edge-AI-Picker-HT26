@@ -12,14 +12,14 @@ from table_reference_contract import _identity
 
 
 class GridCalibrationProfileTests(unittest.TestCase):
-    def test_outside_tray_layout_has_eight_separate_ninety_mm_cells(self):
+    def test_outside_tray_layout_has_six_separate_ninety_mm_cells(self):
         path = Path(__file__).with_name("placing_grid_outside_tray.json")
         grid = json.loads(path.read_text())
         locations = grid["locations"]
-        self.assertEqual([slot["id"] for slot in locations], [1, 2, 3, 4, 7, 8, 9, 10])
+        self.assertEqual([slot["id"] for slot in locations], [2, 3, 4, 8, 9, 10])
         self.assertEqual(grid["cell_size_mm"], 90)
-        expected = {identifier: (250 + column * 100, y, 230)
-                    for identifiers, y in (((1, 2, 3, 4), -260), ((7, 8, 9, 10), -380))
+        expected = {identifier: (350 + column * 100, y, 230)
+                    for identifiers, y in (((2, 3, 4), -260), ((8, 9, 10), -380))
                     for column, identifier in enumerate(identifiers)}
         self.assertEqual({slot["id"]: tuple(slot[axis] for axis in "xyz") for slot in locations}, expected)
         size = grid["cell_size_mm"]
@@ -29,7 +29,7 @@ class GridCalibrationProfileTests(unittest.TestCase):
                                 or abs(first["y"] - second["y"]) >= size)
         footprint = tuple(max(slot[axis] for slot in locations) - min(slot[axis] for slot in locations) + size
                           for axis in "xy")
-        self.assertEqual(footprint, (390, 210))
+        self.assertEqual(footprint, (290, 210))
 
     def test_shipped_grid_profile_matches_its_table_mode(self):
         app = Path(__file__).resolve().parent

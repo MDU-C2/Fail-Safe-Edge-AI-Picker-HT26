@@ -96,14 +96,13 @@ Ultralytics source attribution are documented in [native/README.md](../native/RE
 ## Prepare persistent state
 
 Prepare state on the development machine with its existing calibration-validation
-dependencies, using the current seven-cell profile and matching reference:
+dependencies, using the current six-cell profile without a frozen reference:
 
 ```sh
 python -m lynx.prepare_state \
   --state-dir "$NEW_STATE_DIR" \
   --calibration calibration/calibration_grid.json \
   --placing-grid capture_and_detect/placing_grid_outside_tray.json \
-  --table-reference capture_and_detect/placing_grid_outside_tray.table-reference.json \
   --external-gateway-token-file "$PRIVATE_GATEWAY_TOKEN_FILE"
 ```
 
@@ -121,10 +120,12 @@ updates instead of reinitializing it.
 
 Mount persistent SD storage at `/state` and put the prepared directory at
 `/state/cli-0.2.0`. Keep this existing state path when updating the package;
-package version changes do not require reinitializing robot state. The CLI reference identity must match calibration, actual camera
-intrinsics, seven-cell geometry, 90 mm cell size and table height exactly. The
-current profile requires its calibrated 1920×1080 aligned frames; reducing camera
-resolution invalidates that reference. Do not substitute the experimental
+package version changes do not require reinitializing robot state. Keep the six-cell
+layout (P2–P4 and P8–P10), 90 mm cell size, calibration and reference absence
+identical across devices. The current profile requires its calibrated 1920×1080
+aligned frames. If another profile uses a frozen reference, its identity must match
+the calibration, actual camera intrinsics, layout, cell size and table height;
+changing the resolution invalidates it. Do not substitute the experimental
 `calibration/calibration.json` for `calibration_grid.json`.
 
 ## Package for WeOS
