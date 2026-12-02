@@ -18,11 +18,14 @@ class Response:
 
 
 class FakeHttp:
-    def __init__(self, queue_state="failed", delete_status=200):
+    def __init__(self, queue_state="failed", delete_status=200, pose=(547, 223, 245)):
         self.queue_state, self.delete_status, self.calls = queue_state, delete_status, []
+        self.pose = dict(zip("xyz", pose))
 
     def get(self, url, **kwargs):
         self.calls.append(("GET", url.removeprefix(API)))
+        if url.endswith("/robot/arms/left/pose"):
+            return Response(200, self.pose)
         return Response(200, {"state": self.queue_state})
 
     def post(self, url, **kwargs):
@@ -63,15 +66,38 @@ class RobotResetTests(unittest.TestCase):
         self.assertEqual(http.calls[-1], ("POST", "/control/release"))
 
     def test_reset_home_runs_gatewayctl_with_the_apps_token(self):
-        seen = {}
+        seen = []
         def run(command, **kwargs):
-            seen.update(command=command, token=kwargs["env"]["GATEWAY_TOKEN"])
+            seen.append((command[command.index(API) + 1:], kwargs["env"]["GATEWAY_TOKEN"]))
             return finished()(command)
         message = reset_and_home(API, HEADERS, http=FakeHttp("failed"), run=run)
-        self.assertEqual(seen["command"][-4:], ["--url", API, "reset-home", "-y"])
-        self.assertEqual(seen["token"], "secret-token")
+        self.assertEqual({token for _, token in seen}, {"secret-token"})
+        self.assertEqual([args for args, _ in seen], [
+            ["rapid", "reset", "-y"],
+            ["move", "--arm", "left", "--z", "600", "--speed", "100"],
+            ["move", "--arm", "left", "--y", "400", "--speed", "100"],
+            ["home", "--arm", "left", "--speed", "200"],
+            ["home", "--arm", "right", "--speed", "200"],
+            ["grip", "--arm", "left"],
+            ["grip", "--arm", "right"]])
         self.assertIn("Cleared the failed gateway queue", message)
-        self.assertIn("both arms home", message)
+        self.assertIn("sideways", message)
+
+    def test_left_arm_already_high_and_left_goes_straight_home(self):
+        seen = []
+        run = lambda command, **kwargs: (seen.append(command[command.index(API) + 1]), finished()(command))[1]
+        reset_and_home(API, HEADERS, http=FakeHttp("idle", pose=(400, 450, 620)), run=run)
+        self.assertNotIn("move", seen)
+
+    def test_a_failed_raise_sends_nothing_more(self):
+        seen = []
+        def run(command, **kwargs):
+            args = command[command.index(API) + 1:]
+            seen.append(args[0])
+            return finished(1 if args[0] == "move" else 0, "Error: ERR move failed")(command)
+        with self.assertRaisesRegex(ResetError, "left arm up"):
+            reset_and_home(API, HEADERS, http=FakeHttp("idle"), run=run)
+        self.assertEqual(seen, ["rapid", "move"])
 
     def test_reset_home_failures_explain_the_usual_causes(self):
         for output, hint in (("Error: HTTP 403 robot.program", "admin token"),
