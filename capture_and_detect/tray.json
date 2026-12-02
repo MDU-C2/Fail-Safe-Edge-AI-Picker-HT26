@@ -1,12 +1,11 @@
 {
-  "about": "Dishwasher tray on the taped pick area, robot base frame (wobj0), mm. Measured 2026-12-01 from rgb_20261201_110929_785820_between_cups_grid.jpg with calibration/calibration_grid.json (table plane z = 0). The tray is put back on the black tape, so this stays valid; measure again if the camera or the tape moves.",
-  "corners": [[268, -147], [280, 374], [747, 372], [734, -164]],
+  "about": "Dishwasher tray on the taped pick area, robot base frame (wobj0), mm. Measured 2026-12-02 from the camera frame (calibration_grid.json): pin heads marked by hand (green dots, at z 60) and the left, right and near walls (green lines, top rim at z 100); the far wall (low X) is not visible, kept from the 2026-12-01 measurement. A cup is on the pins when a pin head is inside its base circle (tray.py). Measure again if the tray, camera or tape moves.",
+  "corners": [[267.8, -154.4], [280.3, 386.4], [733.3, 389], [705.1, -184.4]],
   "wall_height_mm": 100,
-  "pin_rows": [
-    {"name": "left",   "start": [272, 40],  "end": [704, 29],  "half_width_mm": 19},
-    {"name": "middle", "start": [282, 176], "end": [718, 168], "half_width_mm": 15},
-    {"name": "right",  "start": [284, 258], "end": [720, 253], "half_width_mm": 17}
-  ],
   "pin_height_mm": 60,
-  "pin_spacing_mm": 30
+  "pin_rows": [
+    {"name": "left", "pins": [[271.3, 29.9], [307.5, 27.6], [348.7, 28.5], [386.7, 24.1], [424.1, 22.4], [465.2, 20.6], [508.6, 19.5], [548.8, 17], [587.8, 13.2], [627, 16.4], [667.9, 11.1]]},
+    {"name": "middle", "pins": [[294.8, 171.4], [312.7, 171.1], [326.9, 170.2], [345.8, 170.6], [366.1, 170], [383.1, 169.2], [400.2, 168.8], [417.8, 167.1], [436.3, 167.6], [456.1, 166.7], [473.4, 167], [491.2, 165.3], [534.3, 167.5], [576.8, 163.9], [616.7, 163.9], [662.4, 164.6], [697.8, 161.2]]},
+    {"name": "right", "pins": [[312.4, 251.4], [329.4, 251.2], [346.9, 250.4], [365.9, 248.9], [383.5, 250], [404, 249], [423.1, 250.3], [438.9, 248.7], [458.7, 248.6], [472.5, 248.3], [493.2, 247.4], [537.7, 250.9], [577.4, 249.9], [619.5, 249.4], [658.1, 247.6], [698.5, 247.9]]}
+  ]
 }

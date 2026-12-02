@@ -6,9 +6,9 @@ import unittest
 from pick_order import set_web_grips
 from tray import TRAY_FILE, grip_rule, load_tray, walls
 
-# A square tray 400..800 x -200..200 with one pin row along X at y = 0.
+# A square tray 400..800 x -200..200 with one pin row along X at y = 0, a pin every 30 mm.
 TRAY = {"corners": [[400, -200], [400, 200], [800, 200], [800, -200]],
-        "pin_rows": [{"name": "row", "start": [420, 0], "end": [780, 0], "half_width_mm": 15}]}
+        "pin_rows": [{"name": "row", "pins": [[x, 0] for x in range(420, 781, 30)]}]}
 
 
 def cup(x, y, **extra):
@@ -53,11 +53,19 @@ class TrayGripTests(unittest.TestCase):
         turn = abs(((target["rz"] - 180) + 90) % 180 - 90)
         self.assertGreaterEqual(turn, 80)                       # within 10 degrees of across
 
+    def test_only_a_pin_inside_the_shrunk_base_counts(self):
+        # 50 mm base is checked as 46 mm: radius 23. Pin at (600, 0).
+        inside, rim = cup(600, 22, diameter=50), cup(600, 24, diameter=50)
+        set_web_grips([inside, rim], tray=TRAY)
+        self.assertEqual(inside["grip_rule"], "pins")
+        self.assertIsNone(rim["grip_rule"])                  # pin only under the rim: normal grip
+        self.assertEqual(grip_rule(cup(615, 15, diameter=50), TRAY)["rule"], "pins")   # 21 mm from the pin at 600
+
     def test_measured_tray_file_is_valid(self):
         tray = load_tray()
         self.assertIsNotNone(tray, f"{TRAY_FILE} missing")
         self.assertEqual(len(walls(tray)), 4)
-        self.assertEqual(len(tray["pin_rows"]), 3)
+        self.assertEqual([len(row["pins"]) for row in tray["pin_rows"]], [11, 17, 16])
         json.dumps(tray)
 
 

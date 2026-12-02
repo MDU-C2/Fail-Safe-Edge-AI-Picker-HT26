@@ -460,8 +460,8 @@ function renderGrid(grid, tableZ) {
 // ------------------------------------------------------------ polling ----
 
 // Dishwasher tray from tray.json (sent with the inventory): see-through walls
-// along its corners and the pin rows as thin rods. The rods show where a cup gets
-// the across-the-row grip (pick_order.set_web_grips, tray.py).
+// along its corners and one thin rod per measured pin head. A cup whose base covers
+// a pin head gets the across-the-row grip (pick_order.set_web_grips, tray.py).
 let trayKey = "";
 function renderTray(tray, tableZ) {
   const key = tray ? JSON.stringify(tray) : "";
@@ -482,25 +482,19 @@ function renderTray(tray, tableZ) {
     trayLayer.add(wall);
   });
   const pinH = (tray.pin_height_mm || 60) / 1000;
-  const spacing = tray.pin_spacing_mm || 30;
-  const pinMaterial = new MeshStandardMaterial({ color: "#c0392b", metalness: 0.3, roughness: 0.5 });
-  const zoneMaterial = new MeshStandardMaterial({ color: "#e74c3c", transparent: true, opacity: 0.18, depthWrite: false });
+  const pinMaterial = new MeshStandardMaterial({ color: "#8a9096", metalness: 0.5, roughness: 0.4 });   // grey wire
   const pinGeometry = new CylinderGeometry(0.002, 0.002, pinH, 8);
+  const headGeometry = new CylinderGeometry(0.003, 0.003, 0.004, 10);   // head: 6 mm wide, 4 mm tall
   for (const row of tray.pin_rows || []) {
-    const [x1, y1] = row.start, [x2, y2] = row.end;
-    const length = Math.hypot(x2 - x1, y2 - y1);
-    const count = Math.max(2, Math.round(length / spacing) + 1);
-    for (let i = 0; i < count; i++) {
-      const s = i / (count - 1);
+    for (const [x, y] of row.pins || []) {       // measured pin heads (tray.json)
       const pin = new Mesh(pinGeometry, pinMaterial);
       pin.rotation.x = Math.PI / 2;               // cylinders stand along y; z is up here
-      pin.position.set((x1 + s * (x2 - x1)) / 1000, (y1 + s * (y2 - y1)) / 1000, tableZ + pinH / 2);
-      trayLayer.add(pin);
+      pin.position.set(x / 1000, y / 1000, tableZ + pinH / 2);
+      const head = new Mesh(headGeometry, pinMaterial);
+      head.rotation.x = Math.PI / 2;
+      head.position.set(x / 1000, y / 1000, tableZ + pinH);
+      trayLayer.add(pin, head);
     }
-    const zone = new Mesh(new PlaneGeometry(length / 1000, 2 * (row.half_width_mm || 15) / 1000), zoneMaterial);
-    zone.rotation.z = Math.atan2(y2 - y1, x2 - x1);
-    zone.position.set((x1 + x2) / 2000, (y1 + y2) / 2000, tableZ + 0.001);
-    trayLayer.add(zone);
   }
 }
 

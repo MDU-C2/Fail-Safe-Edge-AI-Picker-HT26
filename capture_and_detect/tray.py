@@ -1,10 +1,11 @@
-"""The dishwasher tray on the pick area (tray.json): its walls and pin rows, and the grip rule
-they give a cup.
+"""The dishwasher tray on the pick area (tray.json): its walls and measured pin heads, and the
+grip rule they give a cup.
 
 Rules (used by pick_order.set_web_grips):
-    pins: the cup base centre is on a pin row (within half_width_mm + PIN_ZONE_PAD_MM of the
-          row's centre line) -> the jaws close ACROSS the row, so they go down between the
-          pins and not on them (pin rows run along robot X, so jaws along Y, about rz 270).
+    pins: a measured pin head is inside the cup's base circle, checked a bit smaller than the
+          base (diameter - PIN_BASE_SHRINK_MM), so a pin just touching the rim does not count
+          -> the jaws close ACROSS that pin row, so they go down between the pins and not on
+          them (pin rows run along robot X, so jaws along Y, about rz 270).
     edge: the cup base centre is within EDGE_ZONE_MM of a tray wall -> the jaws close
           PARALLEL to that wall, so no jaw goes down next to the wall.
     The pin rule wins when both apply. The search may turn ANGLE_TOLERANCE_DEG either way
@@ -18,7 +19,8 @@ import math
 from pathlib import Path
 
 TRAY_FILE = Path(__file__).resolve().parent / "tray.json"
-PIN_ZONE_PAD_MM = 10.0        # pin zone = pin row half width + this, each side
+PIN_BASE_SHRINK_MM = 4.0      # base circle checked this much smaller in diameter (50 mm base -> 46 mm)
+DEFAULT_BASE_DIAMETER_MM = 55.0   # when a cup has no measured base diameter
 EDGE_ZONE_MM = 90.0           # cup centre this close to a wall = "close to the edge"
 ANGLE_TOLERANCE_DEG = 10.0    # the jaws may turn this much away from the rule's angle
 
@@ -55,15 +57,25 @@ def _distance(point, start, end):
     return math.hypot(px - (x1 + s * dx), py - (y1 + s * dy))
 
 
+def pins_under(cup, tray):
+    """(row, pin) pairs whose pin head is inside the cup's (shrunk) base circle."""
+    diameter = cup.get("diameter") or DEFAULT_BASE_DIAMETER_MM
+    radius = max(0.0, (diameter - PIN_BASE_SHRINK_MM) / 2)
+    return [(row, pin) for row in tray.get("pin_rows", ()) for pin in row.get("pins", ())
+            if math.hypot(cup["x"] - pin[0], cup["y"] - pin[1]) < radius]
+
+
 def grip_rule(cup, tray):
     """{"rule": "pins"|"edge", "angle", "tolerance"} for this cup, or None (no rule)."""
     if not tray:
         return None
     point = (cup["x"], cup["y"])
-    for row in tray.get("pin_rows", ()):
-        if _distance(point, row["start"], row["end"]) <= row["half_width_mm"] + PIN_ZONE_PAD_MM:
-            across = _axis_angle(row["start"], row["end"]) + 90
-            return {"rule": "pins", "angle": (across + 90) % 180 - 90, "tolerance": ANGLE_TOLERANCE_DEG}
+    under = pins_under(cup, tray)
+    if under:
+        row, pin = min(under, key=lambda item: math.hypot(point[0] - item[1][0], point[1] - item[1][1]))
+        pins = row["pins"]
+        across = _axis_angle(pins[0], pins[-1]) + 90 if len(pins) > 1 else 90
+        return {"rule": "pins", "angle": (across + 90) % 180 - 90, "tolerance": ANGLE_TOLERANCE_DEG}
     near = min(((_distance(point, a, b), a, b) for a, b in walls(tray)), default=None)
     if near and near[0] <= EDGE_ZONE_MM:
         return {"rule": "edge", "angle": _axis_angle(near[1], near[2]), "tolerance": ANGLE_TOLERANCE_DEG}
