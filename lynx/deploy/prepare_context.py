@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage only executable source and an explicitly selected model for Docker.
+"""Stage runtime source, tray geometry and an explicitly selected model for Docker.
 
 Never copy a checkout wholesale: it contains machine credentials, captures,
 calibration and robot placement/recovery state. This script needs no ML packages.
@@ -53,7 +53,7 @@ def stage(repo: Path, model: Path, output: Path, *, profile="combined") -> dict[
         # Explicit runtime allowlist: no gateway, browser UI, camera SDK,
         # training/export packages or Python image-processing modules.
         for name in (
-            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order",
+            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order", "tray",
             "placing_grid", "recovery_journal", "robot_client", "robot_controls",
             "controller_status", "gateway_capabilities", "terminal_controller",
             "terminal_commands", "operator_commands", "language_commands", "local_llm",
@@ -88,6 +88,9 @@ def stage(repo: Path, model: Path, output: Path, *, profile="combined") -> dict[
         for source in sorted((repo / "lynx").glob("*.py")):
             if not source.name.startswith("test_"):
                 add(source, Path("app/lynx") / source.name)
+    # Shared grip planning needs the measured tray on both runtime profiles.
+    # This explicit asset is source geometry, not occupancy or recovery state.
+    add(repo / "capture_and_detect/tray.json", "app/capture_and_detect/tray.json")
     for source in sorted((repo / "lynx/native").rglob("*")):
         if source.is_file() and (source.suffix in {".h", ".hpp", ".c", ".cpp", ".cmake"} or source.name in {"CMakeLists.txt", "LICENSE.MIT", "README.md"}):
             add(source, Path("native") / source.relative_to(repo / "lynx/native"))

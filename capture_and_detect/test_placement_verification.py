@@ -132,7 +132,7 @@ class PlacementVerificationTests(unittest.TestCase):
         value["cell_size_mm"] = 90
         self.grid.path.write_text(json.dumps(value))
         self.execute(session)
-        self.assertEqual(self.robot.jobs[-1]["name"], "right_clear")
+        self.assertEqual(self.robot.jobs[-1]["name"], "right_open_after_clear")
         self.assertFalse(session.motion_uncertain)
         self.assertFalse(session.stop_requested)
         self.assertEqual(json.loads(self.grid.path.read_text())["cell_size_mm"], 90)
@@ -170,7 +170,7 @@ class PlacementVerificationTests(unittest.TestCase):
         session.execute_selection(action="goto", capture_id="capture-10", cup_id=1, identity_check=identity)
         self.assertEqual(received, [("capture-10", 1)])
         self.capture.assert_called_once_with("scan")
-        self.assertEqual(self.robot.jobs[-1]["name"], "right_clear")
+        self.assertEqual(self.robot.jobs[-1]["name"], "right_open_after_clear")
 
     def test_stop_during_identity_check_still_prevents_dispatch(self):
         session = self.session()

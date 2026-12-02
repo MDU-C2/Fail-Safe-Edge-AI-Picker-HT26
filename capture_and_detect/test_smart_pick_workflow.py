@@ -72,7 +72,9 @@ def test_every_role_reorders_from_fresh_scene_after_each_complete_cup(rig, role,
     assert picked == [680, 500, 400]
     descents = [step['body']['points'][-1] for submission in submissions
                 for step in submission['steps'] if step['name'].endswith('_approach_cup')]
-    assert [point['rz'] for point in descents] == [180, 90, 180]
+    # The first cup follows the measured outer tray wall; the crowded middle
+    # cup uses the equivalent safe wrist angle, then the new cup is unobstructed.
+    assert [point['rz'] for point in descents] == [267, 270, 180]
     openings = [step['body']['position'] for submission in submissions for step in submission['steps']
                 if step['name'].endswith('_left_open')]
     assert openings == [7.5, 7.5, 22.5]  # 50+40, 50+40, then newly observed 80+40 mm aperture.

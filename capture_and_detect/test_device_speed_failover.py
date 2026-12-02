@@ -302,7 +302,8 @@ def completed_speed_receipts(rig, monkeypatch):
     rig.runner.resume("batch-one")
     assert rig.coordinator.state()["run"]["phase"] == "complete"
     assert set(completed) == {"cup", "home"}
-    assert len(completed["cup"]["jobs"]) == 19
+    assert len(completed["cup"]["jobs"]) == 20
+    assert completed["cup"]["jobs"][0]["name"] == "right_open_start"
     assert completed["home"]["home_verified"] == ["workspace_left_home"]
     assert all(record["callbacks_applied"] and not record["reconciled"] for record in completed.values())
     assert not rig.session.recovery.required() and not rig.session.motion_uncertain

@@ -68,8 +68,8 @@ const sceneState = () => ({
       done_at: { grip_cup: 1, right_grip: 2, left_release: 2.2, right_release: 3 },
       placement: { id: 2, x: 420, y: -320, z: 180 },
     } }], tray: { corners: [[100, 50], [300, 50], [300, 250], [100, 250]],
-      wall_height_mm: 100, pin_height_mm: 60, pin_spacing_mm: 30,
-      pin_rows: [{ start: [120, 80], end: [270, 80], half_width_mm: 15 }] } },
+      wall_height_mm: 100, pin_height_mm: 60,
+      pin_rows: [{ pins: [[120, 80], [148, 82], [179, 79], [210, 80], [241, 83], [270, 81]] }] } },
   placement_grid: { locations: [{ id: 2, x: 420, y: -320, occupied: false, reserved: true, vision_blocked: false }] },
 });
 const poseState = (now = 0) => ({ source: "live", clock_id: "worker-1", device_id: "mac",
@@ -130,10 +130,16 @@ test("audience scene polls the full source and renders real cups, placement cell
   const cup = view.cups.get(1);
   assert.ok(Math.abs(cup.sourceX - .21) < 1e-9); assert.ok(Math.abs(cup.sourceY - .115) < 1e-9);
   assert.equal(view.gridLayer.children.length, 1);
-  assert.equal(view.trayLayer.children.length, 11, "Four walls, six pins and one row zone are rendered");
+  assert.equal(view.trayLayer.children.length, 16, "Four walls and six measured pins with heads are rendered");
+  for (const [index, [x, y]] of sceneState().inventory.tray.pin_rows[0].pins.entries()) {
+    const rod = view.trayLayer.children[4 + index * 2], head = view.trayLayer.children[5 + index * 2];
+    assert.equal(rod.position.x, x / 1000); assert.equal(rod.position.y, y / 1000);
+    assert.equal(head.position.x, x / 1000); assert.equal(head.position.y, y / 1000);
+    assert.equal(rod.position.z, .03); assert.equal(head.position.z, .06);
+  }
   view.setPose(poseState()); await view.pollPose();
   assert.equal(view.cups.get(1), cup, "Frequent pose updates must not replace the full scene with clock-only data");
-  assert.equal(view.gridLayer.children.length, 1); assert.equal(view.trayLayer.children.length, 11);
+  assert.equal(view.gridLayer.children.length, 1); assert.equal(view.trayLayer.children.length, 16);
   assert.equal(view.ids["scene-badge"].textContent, "LIVE SCENE");
 });
 

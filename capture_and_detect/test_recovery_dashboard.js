@@ -380,6 +380,8 @@ test("header reset requires selected-worker capability and a fresh motion confir
   assert.equal(page.requests.length, 0, "declining the confirmation sends nothing");
   assert.equal(page.context.confirmations.length, 1);
   assert.match(page.context.confirmations[0], /BOTH ARMS HOME/);
+  assert.match(page.context.confirmations[0], /left arm up and sideways as needed/);
+  assert.match(page.context.confirmations[0], /closes both grippers/);
   page.context.confirmReset = true;
   page.dom["reset-button"].click();
   assert.equal(page.dom["recovery-ack"].checked, false);

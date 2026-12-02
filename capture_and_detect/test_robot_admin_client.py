@@ -45,7 +45,7 @@ class OriginalGatewayControlTests(unittest.TestCase):
         self.assertEqual({key: status[key] for key in STATUS}, STATUS)
         self.assertNotIn("collision_state", status)
         self.assertIn("read_at", status)
-        self.get_mock.assert_called_once_with("http://offline.invalid/api/v1/robot/rapid", headers={}, timeout=5)
+        self.get_mock.assert_called_once_with("http://offline.invalid/api/v1/robot/rapid", headers={"Connection": "close"}, timeout=5)
         self.post_mock.assert_not_called()
 
     def test_bad_controller_status_is_rejected(self):

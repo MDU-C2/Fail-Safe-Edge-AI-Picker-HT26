@@ -80,7 +80,7 @@ class DetectionStorageTests(unittest.TestCase):
         cup = scan["cups"][0]
         self.assertEqual((cup["x"], cup["y"], cup["z"]), (510, 100, 50))
         self.assertEqual(cup["camera_mm"], {"x": 510, "y": 100, "z": 800})
-        self.assertEqual(cup["hover_target"]["flange_mm"], {"x": 395, "y": 100, "z": 409})
+        self.assertEqual(cup["hover_target"]["flange_mm"], {"x": 395, "y": 100, "z": 400})
         self.assertEqual(scan["tag_offset_mm"], [-115, 0, 40])
         self.assertTrue(cup["selectable"])
         self.assertEqual(json.loads((self.out_dir / "cups.json").read_text()), scan)

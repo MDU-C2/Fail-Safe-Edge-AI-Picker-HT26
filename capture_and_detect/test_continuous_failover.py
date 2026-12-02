@@ -109,7 +109,10 @@ def test_two_cycles_refresh_new_cups_and_grid_release_without_new_confirmation(r
         ([], FULL), ([], FULL),
     ])
     preview = rig.session.scan()
-    jobs = rig.runner.execute_primary("goto", preview["capture"], [], None)
+    # Closing the local watcher leaves the admitted continuous run watching;
+    # the UI must not report it as a confirmed completed batch.
+    with pytest.raises(SelectionError, match="Shared batch watching"):
+        rig.runner.execute_primary("goto", preview["capture"], [], None)
 
     state = rig.coordinator.state()
     assert state["run"]["phase"] == "watching"
@@ -123,7 +126,8 @@ def test_two_cycles_refresh_new_cups_and_grid_release_without_new_confirmation(r
         "waiting_for_cups", "waiting_for_cups", "waiting_for_grid",
         "waiting_for_cups", "waiting_for_cups"]
     assert [len(item["homes"]) for item in evidence.captures] == [0, 0, 0, 2, 2, 2, 2, 4]
-    assert [job["body"]["points"][-1]["x"] for job in jobs if job["name"] == "approach_cup"] == [450, 500]
+    assert [step["body"]["points"][-1]["x"] for queue in transfers(rig) for step in queue["steps"]
+            if step["name"].endswith("_approach_cup")] == [450, 500]
     assert [cup["execution"]["placement"]["id"] for cup in rig.session.inventory["cups"]
             if cup.get("status") == "placed"] == [1, 2]
     assert not evidence.remaining

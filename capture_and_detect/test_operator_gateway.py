@@ -54,7 +54,7 @@ class OperatorGatewayTests(unittest.TestCase):
 
     def test_original_gateway_discovery_exposes_only_supported_controls_without_writes(self):
         actions = self.discover(original_gateway_schema())
-        self.get.assert_called_once_with("http://gateway.invalid:8000/openapi.json", headers={}, timeout=5,
+        self.get.assert_called_once_with("http://gateway.invalid:8000/openapi.json", headers={"Connection": "close"}, timeout=5,
                                         allow_redirects=False)
         self.assertEqual(set(actions), {"home", "open", "grip", "robot_status", "stop"})
         self.assertTrue(all(value["supported"] is True for value in actions.values()))
@@ -106,7 +106,7 @@ class OperatorGatewayTests(unittest.TestCase):
         status = self.robot.read_control_status()
         self.assertEqual({key: status[key] for key in RUNNING}, RUNNING)
         self.assertEqual(set(status), {*RUNNING, "read_at"})
-        self.get.assert_called_once_with(self.robot.api + "/robot/rapid", headers={}, timeout=5)
+        self.get.assert_called_once_with(self.robot.api + "/robot/rapid", headers={"Connection": "close"}, timeout=5)
         self.post.assert_not_called()
 
     def test_status_never_returns_removed_gateway_fields(self):
@@ -136,7 +136,7 @@ class OperatorGatewayTests(unittest.TestCase):
         robot = create_robot(args, self.robot.api, {})
         self.assertEqual(set(robot.operator_capabilities), set(ACTIONS))
         self.assertTrue(robot.operator_capabilities["home"]["supported"])
-        self.get.assert_called_once_with("http://gateway.invalid:8000/openapi.json", headers={}, timeout=5,
+        self.get.assert_called_once_with("http://gateway.invalid:8000/openapi.json", headers={"Connection": "close"}, timeout=5,
                                         allow_redirects=False)
         self.get.reset_mock()
         args.live = False

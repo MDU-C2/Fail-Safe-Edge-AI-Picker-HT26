@@ -72,6 +72,19 @@ def _cup_motion(value):
             "placement": _point(value.get("placement"))}
 
 
+def _tray_row(value):
+    if not isinstance(value, dict):
+        return None
+    if isinstance(value.get("pins"), list):
+        pins = [point for item in value["pins"] if (point := _vector(item, 2)) is not None]
+        return {"pins": pins} if pins else None
+    # Older workers may still publish the previous row geometry during rollout.
+    start, end = _vector(value.get("start"), 2), _vector(value.get("end"), 2)
+    if start is not None and end is not None:
+        return {"start": start, "end": end, "half_width_mm": _number(value.get("half_width_mm"))}
+    return None
+
+
 def _tray(value):
     if not isinstance(value, dict):
         return None
@@ -80,10 +93,7 @@ def _tray(value):
     return {"corners": [point for item in corners if (point := _vector(item, 2)) is not None]
             if isinstance(corners, list) else [],
             **{key: _number(value.get(key)) for key in ("wall_height_mm", "pin_height_mm", "pin_spacing_mm")},
-            "pin_rows": [{"start": _vector(row.get("start"), 2), "end": _vector(row.get("end"), 2),
-                          "half_width_mm": _number(row.get("half_width_mm"))}
-                         for row in rows if isinstance(row, dict)
-                         and _vector(row.get("start"), 2) is not None and _vector(row.get("end"), 2) is not None]
+            "pin_rows": [projected for row in rows if (projected := _tray_row(row)) is not None]
             if isinstance(rows, list) else []}
 
 

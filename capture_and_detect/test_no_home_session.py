@@ -47,7 +47,7 @@ class NoHomeSessionTests(unittest.TestCase):
         jobs = self.execute(session)
         self.assertEqual(len(jobs), 2 * TRANSFER_JOB_COUNT)
         self.assertEqual(jobs, self.robot.jobs)
-        self.assertEqual(boundaries, [("completed", "right_clear")])
+        self.assertEqual(boundaries, [("completed", "right_open_after_clear")])
         self.assertFalse(any(job["endpoint"].endswith("/home") for job in jobs))
         self.assertEqual([job["name"] for job in jobs[TRANSFER_JOB_COUNT:TRANSFER_JOB_COUNT + 3]],
                          ["right_open_start", "left_open", "approach_cup"])
@@ -63,7 +63,7 @@ class NoHomeSessionTests(unittest.TestCase):
                 self.assertIn(before, planned[after]["after"])
         for cup in session.inventory["cups"]:
             self.assertFalse(cup["execution"]["home_after_cup"])
-            self.assertEqual(cup["execution"]["last_completed_step"], "right_clear")
+            self.assertEqual(cup["execution"]["last_completed_step"], "right_open_after_clear")
             self.assertEqual(cup["last_verification"]["capture"], "capture-10")
             self.assertEqual(cup["last_verification"]["source"], "saved_scan")
         self.assertEqual(session.batch_progress["completed_cups"], [1, 2])
@@ -84,7 +84,7 @@ class NoHomeSessionTests(unittest.TestCase):
                 session = self.make_session(failed_clearance=True, left_only=left_only)
                 with self.assertRaisesRegex(RuntimeError, "clearance failed"):
                     self.execute(session)
-                self.assertEqual(len(self.robot.jobs), 10 if left_only else TRANSFER_JOB_COUNT)
+                self.assertEqual(len(self.robot.jobs), 10 if left_only else TRANSFER_JOB_COUNT - 1)
                 self.assertEqual(sum(job["name"] == "grip_cup" for job in self.robot.jobs), 1)
                 self.assertEqual(session.batch_progress["completed_cups"], [])
                 self.assertTrue(session.motion_uncertain)
