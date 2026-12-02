@@ -45,13 +45,15 @@ test('fixed default reflects server state; camera click includes strict bool and
   assert.equal(page.dom['pick-height-fixed'].attributes['aria-pressed'], 'true');
   assert.equal(page.dom['pick-height-fixed'].disabled, true);
   assert.equal(page.dom['pick-height-camera'].disabled, false);
+  assert.match(page.dom['pick-height-status'].textContent, /Fixed height: 95 mm/);
   await page.click('pick-height-camera');
   assert.deepEqual(page.requests, [{ url: '/api/pick-height', body: { camera_z: true, _device_id: 'mac',
     _device_epoch: 'owner-1', request_id: 'unique-request' }, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' } }]);
   assert.equal(page.dom['pick-height-fixed'].attributes['aria-pressed'], 'true', 'accepted is not an applied state');
   page.state.motion.camera_z = true; page.render();
   assert.equal(page.dom['pick-height-camera'].attributes['aria-pressed'], 'true');
-  assert.match(page.dom['pick-height-status'].textContent, /30 mm.*40 mm/);
+  assert.match(page.dom['pick-height-status'].textContent, /minus 30 mm.*85 mm minimum/);
+  assert.match(page.dom['pick-height-status'].textContent, /outside 90–180 mm.*not trusted.*fixed 95 mm/);
   await page.click('pick-height-fixed');
   assert.equal(page.requests[1].body.camera_z, false);
 });

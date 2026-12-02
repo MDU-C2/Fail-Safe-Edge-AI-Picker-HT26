@@ -360,6 +360,8 @@ test("header reset requires selected-worker capability and a fresh motion confir
   const page = dashboard();
   await page.update(ready);
   assert.equal(page.dom["reset-unavailable"].hidden, true);
+  assert.match(page.dom["reset-button"].title, /left arm up and sideways as needed/);
+  assert.match(page.dom["reset-button"].title, /both arms home and close both grippers/);
   page.acknowledge();
   await page.context.send("/api/reset_home", { acknowledged: true });
   assert.equal(page.requests.length, 0, "a no-motion inspection cannot authorize homing");

@@ -852,7 +852,7 @@
       dom[id].setAttribute("aria-pressed", String(mode === camera));
       dom[id].disabled = !enabled || mode === camera;
     }
-    const description = mode === true ? "Camera depth uses the cup-base height minus 30 mm, with a 40 mm minimum."
+    const description = mode === true ? "Camera depth uses the cup-base height minus 30 mm, with an 85 mm minimum. Depth outside 90–180 mm is not trusted; pickup uses the fixed 95 mm height."
       : mode === false ? "Fixed height: 95 mm for every cup." : "Pickup height is unavailable.";
     text("pick-height-status", !supported ? "Update this device to change pickup height."
       : `${description} ${enabled ? "Choose before starting. Changing it cancels pending previews; applies until restart." : "Finish the batch and clear any Stop or recovery to change it."}`);
@@ -1169,7 +1169,7 @@
       : !connected || !state?.ready ? "Not connected to the controller yet."
       : state.stop_in_flight ? "Stop is still being confirmed. Wait a moment."
       : state?.busy && !state?.stop_requested ? "Busy: press Stop robot first, then Reset & home."
-      : "Clear the failed queue, reset RAPID, both arms home, grippers closed, clear all pending actions. Arms move! Needs AUTO.";
+      : "Clear the failed queue and pending actions, reset RAPID, move the left arm up and sideways as needed, then both arms home and close both grippers. Arms move! Needs AUTO.";
     hide("reset-button", !liveReset);
     hide("reset-unavailable", !liveReset || resetAvailable);
     text("reset-unavailable", "This picker does not provide Reset & home. Use Unblock only for a failed batch.");
