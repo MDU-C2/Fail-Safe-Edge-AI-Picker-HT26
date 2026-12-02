@@ -179,11 +179,12 @@ class InferenceSupervisor:
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temporary, self._path)
-                directory = os.open(self._path.parent, os.O_RDONLY)
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
+                if os.name != "nt":   # Windows cannot open a folder (Errno 13) and needs no folder fsync
+                    directory = os.open(self._path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
                 self._line_count = len(history)
             finally:
                 if temporary.exists():

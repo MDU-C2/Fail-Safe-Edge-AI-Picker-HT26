@@ -101,7 +101,7 @@ class GripGeometryTests(unittest.TestCase):
         # pick_order.set_web_grips: a cup 100 mm away along X blocks jaws along X (rz 180).
         cups = observe([base(), base(2, x=600, u=200)])["cups"]
         for cup in cups:
-            self.assertEqual(cup["rz"], 90)
+            self.assertEqual(cup["rz"], 270)
             self.assertTrue(cup["grip_safe"])
             self.assertEqual(cup["aperture"], 105.2)
             self.assertEqual(cup["neighbour_count"], 0)  # The 100 mm boundary is exclusive.
@@ -124,7 +124,7 @@ class GripGeometryTests(unittest.TestCase):
         self.assertEqual(observe([{**base(), "class": "CUP"}])["cups"], [])
 
     def test_yaw_is_perpendicular_and_uses_symmetric_jaw_orientation(self):
-        for dx, dy, expected in ((40, 0, 90), (0, 40, 180), (-40, 0, 90),
+        for dx, dy, expected in ((40, 0, 270), (0, 40, 180), (-40, 0, 270),
                                  (0, -40, 180), (40, 40, 135), (40, -40, 225)):
             with self.subTest(dx=dx, dy=dy):
                 cup = observe([base(), handle(x=500 + dx, y=100 + dy)])["cups"][0]
@@ -145,32 +145,32 @@ class GripGeometryTests(unittest.TestCase):
     def test_nearest_handle_is_selected_without_sharing_it_with_another_cup(self):
         cups = observe([base(), base(2, x=650, u=200), handle(x=520),
                         handle(x=500, y=140)])["cups"]
-        self.assertEqual(cups[0]["rz"], 90)
+        self.assertEqual(cups[0]["rz"], 270)
         self.assertTrue(cups[0]["has_handle"])
         self.assertFalse(cups[1]["has_handle"])
 
     def test_equal_distance_handle_ownership_uses_v4_confidence_order(self):
         cups = observe([base(confidence=.8), base(2, x=600, u=200, confidence=.9), handle(x=550)])["cups"]
         self.assertEqual([cup["has_handle"] for cup in cups], [False, True])
-        self.assertEqual(cups[1]["rz"], 90)
+        self.assertEqual(cups[1]["rz"], 270)
         self.assertTrue(all(cup["grip_geometry_error"] is None for cup in cups))
 
     def test_equal_distance_handles_use_the_first_detection_as_in_v4(self):
         cup = observe([base(), handle(x=520), handle(x=500, y=120)])["cups"][0]
         self.assertTrue(cup["has_handle"])
-        self.assertEqual(cup["rz"], 90)
+        self.assertEqual(cup["rz"], 270)
         self.assertIsNone(cup["grip_geometry_error"])
 
     def test_repeated_identical_handle_detection_retains_one_direction(self):
         cup = observe([base(), handle(), handle(detection_id=100)])["cups"][0]
         self.assertTrue(cup["has_handle"])
-        self.assertEqual(cup["rz"], 90)
+        self.assertEqual(cup["rz"], 270)
         self.assertIsNone(cup["grip_geometry_error"])
 
     def test_overlapping_handle_uses_v4_atan2_orientation(self):
         cup = observe([base(), handle(x=500)])["cups"][0]
         self.assertTrue(cup["has_handle"])
-        self.assertEqual(cup["rz"], 90)
+        self.assertEqual(cup["rz"], 270)
         self.assertIsNone(cup["grip_geometry_error"])
 
     def test_handle_yaw_uses_valid_xy_without_extra_depth_quality_gate(self):
@@ -183,13 +183,13 @@ class GripGeometryTests(unittest.TestCase):
         for changes in ({"z_mm": 0}, {"robot_z_mm": None}, {"depth_quality": {"valid": False}}):
             cup = observe([base(), handle(**changes)])["cups"][0]
             self.assertTrue(cup["has_handle"])
-            self.assertEqual(cup["rz"], 90)
+            self.assertEqual(cup["rz"], 270)
 
     def test_legacy_core_quality_does_not_add_a_v4_candidate_gate(self):
         cup = observe([base(depth_quality={"valid": False, "reason": "legacy"}), handle()])["cups"][0]
         self.assertTrue(cup["selectable"])
         self.assertTrue(cup["has_handle"])
-        self.assertEqual(cup["rz"], 90)
+        self.assertEqual(cup["rz"], 270)
 
     def test_out_of_reach_neighbour_keeps_its_own_handle_as_in_v4(self):
         cups = observe([base(x=700), base(2, x=711, u=200), handle(x=715)])["cups"]

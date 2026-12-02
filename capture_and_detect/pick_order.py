@@ -33,6 +33,8 @@ import math
 CUP_RADIUS_MM = 50.0              # 5 cm around each cup base (neighbour count)
 
 LEFT_DOWN_RZ = 180.0              # rz of LEFT_DOWN in capture_and_detect.py: jaws along robot X
+RZ_MIN = 120.0                    # below this the left wrist runs out of twist (rz 93 at (547, 223) failed,
+                                  # 2026-12-02); the same jaw line + 180 (e.g. 273) is used instead
 MAX_MARGIN_MM = 40.0              # preferred opening = measured diameter + 40 mm; reduce in tight scenes
 MIN_MARGIN_MM = 10.0              # smallest opening tried in a tight spot
 MARGIN_STEP_MM = 5.0
@@ -215,8 +217,17 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
     diameter = _measured_diameter(cup)
     opening = left_gripper_gap(_requested_aperture(cup, margin))
     fits = diameter is None or opening - diameter >= MIN_MARGIN_MM
-    return {"angle": float(angle), "rz": round(LEFT_DOWN_RZ + angle, 1),
+    return {"angle": float(angle), "rz": wrist_rz(angle),
             "clearance": round(gap, 1), "margin": margin, "safe": fits and gap >= MIN_GAP_MM}
+
+
+def wrist_rz(angle):
+    """rz for a jaw axis angle. The jaws are interchangeable, so rz and rz + 180 give the same grip;
+    below RZ_MIN the other side is used, where the left wrist still has room to twist."""
+    rz = LEFT_DOWN_RZ + angle
+    if rz < RZ_MIN:
+        rz += 180
+    return round(rz, 1)
 
 
 def _preferred(cup):
