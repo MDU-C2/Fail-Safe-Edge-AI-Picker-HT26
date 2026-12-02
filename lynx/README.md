@@ -69,11 +69,13 @@ Use the export's real resolution and precision. A manifest flag does not resize
 or quantize a model. Existing manifests and parameter/weight hashes are checked
 at startup; preparation refuses to overwrite an existing manifest.
 
-The current placement profile contains eight 90 mm cells: **P1–P4 and P7–P10**,
-outside the tray. Both rows use X=250, 350, 450 and 550 mm, at Y=−260 and
-−380 mm, with flange Z=230 mm and a 390 × 210 mm bounding footprint. P5 is
-removed; its former occupancy record remains in the migration backup. P1/P7
-start camera-blocked until a fresh clear observation.
+The current placement profile contains six 90 mm cells: **P2–P4 and P8–P10**,
+outside the tray. Both rows use X=350, 450 and 550 mm, at Y=−260 and
+−380 mm, with flange Z=230 mm and a 290 × 210 mm bounding footprint. P1 and
+P7 have been removed, with their former records retained in the migration
+backup; P5, P6, P11 and P12 also remain absent. Surviving coordinates and
+occupancy/reservation records are preserved. Fresh scan evidence is required
+before new placement; a layout change never acknowledges interrupted motion.
 
 Keep this layout and `calibration_grid.json` identical across devices. The current
 hand-eye profile uses nominal ±30 mm table checks **without a frozen reference

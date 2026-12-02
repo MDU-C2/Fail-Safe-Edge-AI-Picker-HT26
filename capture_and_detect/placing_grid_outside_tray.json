@@ -1,14 +1,6 @@
 {
-  "description": "8-position layout outside the marked tray. P5 removed; P1 and P7 extend the P2/P8 side by 100 mm. Existing centres, 90 mm cells and Z230 retained. New cells remain blocked until a fresh camera observation verifies them.",
+  "description": "Six placement cells outside the marked tray: P2, P3, P4, P8, P9 and P10. Cell size 90 mm; placement Z 230 mm.",
   "locations": [
-    {
-      "id": 1,
-      "x": 250,
-      "y": -260,
-      "z": 230,
-      "occupied": false,
-      "vision_blocked": true
-    },
     {
       "id": 2,
       "x": 350,
@@ -29,14 +21,6 @@
       "y": -260,
       "z": 230,
       "occupied": true
-    },
-    {
-      "id": 7,
-      "x": 250,
-      "y": -380,
-      "z": 230,
-      "occupied": false,
-      "vision_blocked": true
     },
     {
       "id": 8,
