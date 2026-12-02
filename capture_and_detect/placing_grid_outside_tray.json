@@ -27,9 +27,7 @@
       "x": 650,
       "y": -260,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "094b67a6a1bf4f87a00c5bb2dd43099a"
+      "occupied": true
     },
     {
       "id": 8,
@@ -50,9 +48,7 @@
       "x": 550,
       "y": -380,
       "z": 230,
-      "occupied": true,
-      "reserved": true,
-      "reservation_id": "094b67a6a1bf4f87a00c5bb2dd43099a"
+      "occupied": true
     }
   ],
   "cell_size_mm": 90
