@@ -69,20 +69,25 @@ Use the export's real resolution and precision. A manifest flag does not resize
 or quantize a model. Existing manifests and parameter/weight hashes are checked
 at startup; preparation refuses to overwrite an existing manifest.
 
-The current placement profile contains seven 90 mm cells: **P2, P3, P4, P5,
-P8, P9 and P10**, outside the tray. It uses `calibration_grid.json` and its matching
-frozen empty-table reference. Keep those exact three artifacts together; the
-experimental `calibration.json` has a different Z offset and is not a substitute.
-The current reference is bound to the calibrated **1920×1080** intrinsics, layout,
-cell size, table height and calibration digest. Changing camera resolution or
-moving a cell requires a separately validated matching reference.
+The current placement profile contains eight 90 mm cells: **P1–P4 and P7–P10**,
+outside the tray. Both rows use X=250, 350, 450 and 550 mm, at Y=−260 and
+−380 mm, with flange Z=230 mm and a 390 × 210 mm bounding footprint. P5 is
+removed; its former occupancy record remains in the migration backup. P1/P7
+start camera-blocked until a fresh clear observation.
+
+Keep this layout and `calibration_grid.json` identical across devices. The current
+hand-eye profile uses nominal ±30 mm table checks **without a frozen reference
+sidecar**. Do not install an earlier reference beside it. If a frozen reference
+is explicitly used for another profile, it must match calibration, intrinsics,
+layout, cell size and table height; moving a cell invalidates that identity.
 
 For hand-eye files with a nonidentity `depth_scale`/`depth_offset`, rebuild the
 Linux native worker with depth-calibration capability version 1 (worker 2.1 or
 later). The Python adapter rejects an older worker before sending inference or
 placement requests with that mapping. Updating Python files alone is insufficient.
-Validate the calibration against a clear table and rebuild its matching reference
-before installing it; preserve the supplied tag offset and raw depth images.
+Validate the calibration against a clear table before installing it; preserve the
+supplied tag offset and raw depth images. Refit a reference only when explicitly
+using a frozen-reference profile.
 
 Create a new state directory from the currently inspected deployment state:
 
@@ -91,7 +96,6 @@ python -m lynx.prepare_state \
   --state-dir "$NEW_STATE_DIR" \
   --calibration calibration/calibration_grid.json \
   --placing-grid capture_and_detect/placing_grid_outside_tray.json \
-  --table-reference capture_and_detect/placing_grid_outside_tray.table-reference.json \
   --external-gateway-token-file "$PRIVATE_GATEWAY_TOKEN_FILE"
 ```
 
@@ -104,8 +108,9 @@ cannot enforce POSIX 0600 permissions. On that target, access follows the WeOS
 application/mount access configuration; `chmod` does not isolate the token from
 other applications with access to the same storage.
 
-Preparation validates the reference before writing, copies calibration/grid and
-reference bytes unchanged, and preserves occupied/reserved placement records.
+Preparation copies calibration/grid bytes unchanged and preserves occupied/reserved
+placement records. A supplied or automatically discovered reference is validated
+before writing and copied unchanged; the current nominal profile has none.
 A new state directory starts with recovery required. It does not certify that a
 previous host's movement finished. Preserve the old state and recovery history;
 after inspecting the robot, use the explicit recovery procedure. Reuse the same
