@@ -33,7 +33,8 @@ def inventory(*, capture="scan-1", sequence=10, objects=None, calibration="cal-1
                            frame={"sequence": sequence, "timestamp": "2001-01-01T00:00:00Z",
                                   "observed_at": "2026-10-16T12:00:00Z", "received_monotonic": 99},
                            calibration_id=calibration, gateway="http://offline.invalid/api/v1",
-                           images={"annotated": "offline.jpg"}, model={"weights": "fixture"}, tag_offset=tag_offset)
+                           images={"annotated": "offline.jpg"}, model={"weights": "fixture"}, tag_offset=tag_offset,
+                           tray={})   # workflow fixtures: no tray (tray rules in test_tray_grips)
 
 
 # Workflow fixtures count complete transfers; planner tests independently check
@@ -374,17 +375,17 @@ class CupSelectionTests(unittest.TestCase):
                     self.assertEqual(len(self.select(session, action="goto")), TRANSFER_JOB_COUNT)
                 self.assertEqual(capture.call_count, 1)
 
-    def test_failed_right_grip_prevents_left_release_and_any_automatic_home(self):
+    def test_failed_right_grip_stops_everything_after_the_left_release(self):
+        # 2026-12-02: the right grips first; the left opens only after it, so it never opens here.
         robot = RobotDouble(RobotCommandError("right grip failed"), error_at="right_grip")
         session, capture, _, _ = self.session(robot=robot)
         session.scan()
         with self.assertRaises(RobotCommandError):
             self.select(session, action="goto")
         names = [job["name"] for job in robot.jobs]
-        self.assertEqual(names[-1], "right_grip")
-        self.assertNotIn("left_release", names)
-        self.assertNotIn("left_home", names)
-        self.assertNotIn("right_home", names)
+        self.assertEqual(names[-2:], ["right_take", "right_grip"])
+        for later in ("left_release", "left_clear", "right_lower", "left_home", "right_home"):
+            self.assertNotIn(later, names)
         record = session.inventory["cups"][0]
         self.assertEqual(record["status"], "movement_unconfirmed")
         self.assertEqual(record["execution"]["pending_step"], "right_grip")

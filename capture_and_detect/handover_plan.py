@@ -45,7 +45,10 @@ PICK_SPEED = 100
 FLIP_SPEED = 100
 FLIP_ACCELERATION = 30
 PLACE_ABOVE = 80
-RIGHT_RELEASE_POS = 12 
+RIGHT_RELEASE_POS = 12
+# Right finger opening (mm, 0 closed..25 full) before the take: half open, so the grip
+# closes over less travel and is faster (user, 2026-12-02). Raise it if the fingers hit the cup.
+RIGHT_TAKE_OPEN_POS = 12.5
 HANDOVER_BLEND_MM = 10
 SMOOTH_TRAVEL_Z = 300
 SMOOTH_ACCELERATION = 60
@@ -326,7 +329,8 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
 
     Left approach/grip overlaps right preparation at R_VIA. Both finish before
     left lift/handover overlaps the right move beside it. Right opening waits
-    for both arrivals; left release waits for confirmed right grip. After the
+    for both arrivals; once the right is at the take pose the left opens and the right
+    grips at the same time. After the
     release the arms move straight apart: the left up out of the cup, the right
     down. The turnover waits until the left is up; only after the turnover does
     the left move on to LEFT_PARK. Placement completes before another cup starts.
@@ -393,18 +397,20 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
     plan.path("right_beside", "right",
               [(beside, RIGHT_UP, receive_speed, False)],
               move_speed=receive_speed, after=("grip_cup",))
-    plan.grip("right_open", "right", "open", after=("left_handover",))
+    plan.grip("right_open", "right", "move", position=RIGHT_TAKE_OPEN_POS, after=("left_handover",))
     plan.path("right_take", "right",
               [(below, RIGHT_UP, min(receive_speed, SLIDE_SPEED), True),
                (take, RIGHT_UP, receive_speed, True)],
               move_speed=receive_speed, zone=RECEIVING_BLEND_MM)
-    plan.grip("right_grip", "right", "grip")
+    # Handover (user, 2026-12-02): the right grips first; the left opens only once the
+    # right has gripped, so the cup is always held by one arm.
+    plan.grip("right_grip", "right", "grip", after=("right_take",))
     plan.grip("left_release", "left", "open", after=("right_grip",))
     # 1. Apart: the left goes straight up out of the cup (slowly, its jaws are
     #    still around it) while the right takes the cup down out of the jaws.
     left_clear = (HANDOVER_L[0], HANDOVER_L[1], HANDOVER_L[2] + LEFT_LIFT)
     plan.path("left_clear", "left", [(left_clear, LEFT_DOWN, pick_speed, True)],
-              move_speed=pick_speed)
+              move_speed=pick_speed, after=("right_grip",))
     plan.path("right_lower", "right", [(below, RIGHT_UP, receive_speed, True)],
               move_speed=receive_speed, after=("left_release",), **carrying)
     # 2. The right turns the cup over only once the left is up.

@@ -61,6 +61,28 @@ class TrayGripTests(unittest.TestCase):
         self.assertIsNone(rim["grip_rule"])                  # pin only under the rim: normal grip
         self.assertEqual(grip_rule(cup(615, 15, diameter=50), TRAY)["rule"], "pins")   # 21 mm from the pin at 600
 
+    def test_pins_beside_the_cup_are_obstacles_but_not_the_pin_under_it(self):
+        beside = cup(600, 60, diameter=50)                    # row pins 60 mm away in -y
+        set_web_grips([beside], tray=TRAY)
+        self.assertIsNone(beside["grip_rule"])
+        self.assertEqual(beside["rz"], 180.0)                 # jaws along X, away from the row
+        self.assertTrue(beside["grip_safe"])
+        on_pin = cup(600, 5, diameter=50)                     # pin under the base: not an obstacle
+        set_web_grips([on_pin], tray=TRAY)
+        self.assertEqual(on_pin["grip_rule"], "pins")
+        self.assertTrue(on_pin["grip_safe"])
+
+    def test_a_jaw_never_lands_on_a_pin_beside_the_cup(self):
+        from pick_order import JAW_RADIUS_MM, PIN_RADIUS_MM, clearance, left_gripper_gap
+        from tray import pin_heads
+        tray = {"corners": TRAY["corners"], "pin_rows": [{"name": "row", "pins": [[640, 20]]}]}
+        target = cup(600, 70, diameter=50, rz=135, has_handle=True)   # handle angle puts a jaw at (639, 31)
+        set_web_grips([target], tray=tray)
+        self.assertNotEqual(target["rz"], 135.0)
+        angle = target["rz"] - 180
+        self.assertGreaterEqual(clearance(target, [target], angle, target["aperture"] - 50,
+                                          pins=pin_heads(tray)), 5)
+
     def test_measured_tray_file_is_valid(self):
         tray = load_tray()
         self.assertIsNotNone(tray, f"{TRAY_FILE} missing")
