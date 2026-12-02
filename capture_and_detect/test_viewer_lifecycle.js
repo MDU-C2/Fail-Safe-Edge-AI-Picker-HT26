@@ -41,7 +41,7 @@ test("hiding and reopening a 3D tab leaves exactly one animation loop", () => {
   assert.equal(renders, 10);
 });
 
-function fullscreenViewer({ native = false, rejectNative = false, fullscreenEnabled = true } = {}) {
+function fullscreenViewer({ native = false, rejectNative = false, fullscreenEnabled = true, dataset = {} } = {}) {
   function element() {
     const classes = new Set(), listeners = new Map();
     return {
@@ -57,6 +57,7 @@ function fullscreenViewer({ native = false, rejectNative = false, fullscreenEnab
   const ids = Object.fromEntries(["view-scene", "scene-canvas-host", "scene-status", "scene-badge",
     "scene-full-screen", "scene-exit-full", "scene-badge-overlay"].map(id => [id, element()]));
   const scenePanel = element();
+  ids["view-scene"].dataset = dataset;
   ids["view-scene"].hidden = true; // Exercise controls without starting WebGL or polling.
   ids["scene-canvas-host"].closest = () => scenePanel;
   const document = Object.assign(element(), {
@@ -262,4 +263,90 @@ test("the dashboard exposes one scene and unambiguous fullscreen controls", () =
   assert.equal(new Set(ids).size, ids.length, "duplicate IDs can wire controls to a hidden scene");
   for (const id of ["view-scene", "scene-canvas-host", "scene-full-screen", "scene-exit-full", "scene-badge-overlay"])
     assert.equal(ids.filter(value => value === id).length, 1, id);
+});
+
+test("pose polling preserves scene ownership and cups for both viewer presentations", async () => {
+  for (const audience of [false, true]) {
+    const { context } = fullscreenViewer({ dataset: audience
+      ? { sceneTheme: "audience", poseUrl: "/api/observer/pose" } : {} });
+    const requests = [], scenes = [], poses = [];
+    const payload = { source: "live", clock_id: "observer-clock", arms: {}, now: 5 };
+    Object.assign(context, {
+      fetch: async (url, options) => { requests.push([url, options]); return { ok: true, json: async () => payload }; },
+      performance: { now: () => 6000 }, setTimeout: () => 1,
+      receiveScene: value => scenes.push(value), receivePose: value => poses.push(value),
+    });
+    vm.runInContext("running = true; pollGeneration = 2; acceptScene = receiveScene; acceptPose = receivePose; describePose = () => {}", context);
+    await vm.runInContext("pollPose(2)", context);
+    assert.equal(requests[0][0], audience ? "/api/observer/pose" : "/api/robot-pose");
+    assert.equal(requests[0][1].credentials, "same-origin");
+    assert.equal(requests[0][1].cache, "no-store");
+    assert.deepEqual(poses, [payload]);
+    assert.equal(scenes.length, 0, "pose samples never replace scene state or erase cups");
+    vm.runInContext("cupLayer = {}", context);
+    context.window.dispatch("assistant-state", { detail: { pose_clock_id: "picker-clock" } });
+    assert.equal(scenes.length, audience ? 0 : 1, "audience has its scene endpoint; dashboard consumes accepted state");
+  }
+});
+
+test("hidden audience ignores an in-flight pose response and schedules no more polling", async () => {
+  const { context } = fullscreenViewer({ dataset: { sceneTheme: "audience", poseUrl: "/api/observer/pose" } });
+  let respond, calls = 0;
+  Object.assign(context, {
+    fetch: () => new Promise(resolve => { respond = resolve; }),
+    setTimeout: () => { calls++; }, clearTimeout: () => {}, cancelAnimationFrame: () => {},
+    performance: { now: () => 1000 },
+  });
+  vm.runInContext(`running = true; started = true; pollGeneration = 1;
+    acceptScene = acceptPose = () => { throw Error("Hidden response accepted"); };
+    describePose = () => {};`, context);
+  const pending = vm.runInContext("pollPose(1)", context);
+  vm.runInContext("setRunning(false)", context);
+  respond({ ok: true, json: async () => ({ clock_id: "late-clock" }) });
+  await pending;
+  assert.equal(calls, 0);
+});
+
+test("dashboard and audience share dark lighting while framing and navigating the same complete cell", async () => {
+  const three = await import(pathToFileURL(path.join(__dirname, "web_static/3d/three-bundle.min.js")).href);
+  for (const audience of [false, true]) {
+    const { context, ids } = fullscreenViewer({ dataset: audience ? { sceneTheme: "audience" } : {} });
+    const canvas = { setAttribute() {} };
+    Object.assign(context, three, {
+      WebGLRenderer: class { domElement = canvas; shadowMap = {}; setPixelRatio() {} },
+      OrbitControls: class { target = new three.Vector3(); enablePan = true; update() {} },
+      ResizeObserver: class { observe() {} },
+    });
+    ids["scene-canvas-host"].appendChild = () => {};
+    vm.runInContext(`loadModel = async () => ({ robot: new Group(), manifest: { table_z: 0 } });
+      setRunning = () => {};`, context);
+    await vm.runInContext("start()", context);
+    assert.equal(vm.runInContext("scene.background.getHexString()", context), "10191c");
+    assert.equal(vm.runInContext("controls.enablePan", context), true);
+    assert.equal(vm.runInContext("JSON.stringify(cameraHome) === JSON.stringify(CAMERA_HOME)", context), true);
+    assert.equal(vm.runInContext("scene.children.filter(child => child.isDirectionalLight).length", context), 2);
+    assert.equal(vm.runInContext("scene.children.find(child => child.type === 'GridHelper').material.opacity", context), 0.55);
+  }
+});
+
+test("audience status distinguishes simulated, live and stale poses without numeric telemetry", () => {
+  const { context, ids } = fullscreenViewer({ dataset: { sceneTheme: "audience" } });
+  vm.runInContext(`sceneConnected = true; sceneReceivedAt = 10000; sceneAvailable = true;
+    clock.ready = true; clock.serverTime = () => 10;
+    arms.left = { track: { latest: { t: 10 } } };
+    arms.right = { track: { latest: { t: 10 } } };`, context);
+  context.performance = { now: () => 10000 };
+  for (const [source, badge] of [["simulated", "SIMULATED"], ["live", "LIVE SCENE"], ["unavailable", "NO LIVE DATA"]]) {
+    vm.runInContext(`poseSource = "${source}"; describePose()`, context);
+    assert.equal(ids["scene-badge"].textContent, badge);
+    assert.doesNotMatch(ids["scene-status"].textContent, /\d/);
+  }
+  vm.runInContext("poseSource = 'live'; arms.left.track.latest.t = 1; describePose()", context);
+  assert.equal(ids["scene-badge"].textContent, "PARTIAL POSE");
+  vm.runInContext("arms.right.track.latest.t = 1; describePose()", context);
+  assert.equal(ids["scene-badge"].textContent, "NO LIVE DATA");
+  assert.match(ids["scene-status"].textContent, /Last received pose/);
+  vm.runInContext("sceneConnected = false; describePose()", context);
+  assert.equal(ids["scene-badge"].textContent, "SCENE STALE");
+  assert.match(ids["scene-status"].textContent, /Last received cups and tray/);
 });

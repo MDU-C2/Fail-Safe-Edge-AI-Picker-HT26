@@ -60,10 +60,12 @@ def create_app(controller, *, port=8080, image_root=None, allowed_origin=None,
             try:
                 await asyncio.to_thread(controller.close)
             finally:
-                if device_monitor is not None:
-                    await asyncio.to_thread(device_monitor.close)
-                if observer_monitor is not None:
-                    await asyncio.to_thread(observer_monitor.close)
+                try:
+                    if device_monitor is not None:
+                        await asyncio.to_thread(device_monitor.close)
+                finally:
+                    if observer_monitor is not None:
+                        await asyncio.to_thread(observer_monitor.close)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -96,10 +98,11 @@ def create_app(controller, *, port=8080, image_root=None, allowed_origin=None,
         # turn it into "null" in browsers. External links still get no referrer.
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Permissions-Policy"] = "microphone=(), camera=(), geolocation=()"
+        frame_ancestors = "'self'" if request.url.path == "/observer/scene" else "'none'"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
-            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            "img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'self'; "
+            f"frame-ancestors {frame_ancestors}; base-uri 'none'; form-action 'self'")
         return response
 
     if access is not None:
@@ -111,7 +114,7 @@ def create_app(controller, *, port=8080, image_root=None, allowed_origin=None,
 
     @app.get("/static/{asset}")
     def asset(asset: str):
-        if asset not in ("app.js", "app.css", "assistant.js", "observer.js", "observer.css"):
+        if asset not in ("app.js", "app.css", "assistant.js", "observer.js", "observer.css", "observer_scene.js", "observer_scene.css"):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         return FileResponse(HERE / "web_static" / asset)
 
@@ -137,7 +140,7 @@ def create_app(controller, *, port=8080, image_root=None, allowed_origin=None,
         return read()
 
     from observer_app import install_observer_routes
-    install_observer_routes(app, observer_monitor)
+    install_observer_routes(app, observer_monitor, scene_controller=controller)
 
     @app.get("/api/state")
     def state(camera: bool = False):

@@ -472,7 +472,7 @@ html { background:#f4f6f3; color:#243d35; }
 @media(max-width:580px){.workspace-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}.workspace-tab{padding:10px 4px;min-width:0;font-size:11px;white-space:normal;line-height:1.4}.assistant-chat-heading{padding:18px 16px 14px;gap:8px}.assistant-chat-heading h2{font-size:19px}.assistant-chat-heading .eyebrow{font-size:8px;letter-spacing:1px}.assistant-state{font-size:9px;padding:5px 7px}.assistant-context{margin:0 16px}.assistant-context strong{font-size:10px}.assistant-context p{font-size:9px}.assistant-context-note{font-size:10px;margin:0 16px 6px}.assistant-messages{padding:18px 16px;min-height:260px;max-height:56vh;gap:14px}.assistant-welcome{padding-top:5px}.assistant-welcome-mark{width:35px;height:35px;font-size:22px;margin-bottom:12px}.assistant-welcome h3{font-size:20px}.assistant-welcome>p{font-size:11px;margin:8px 0 17px}.assistant-examples{gap:8px}.assistant-examples button{padding:12px 10px}.assistant-examples strong{font-size:11px}.assistant-examples span{font-size:10px;line-height:1.5}.assistant-message{max-width:100%;padding:13px 14px}.assistant-message>p{font-size:13px}.assistant-composer{margin:4px 10px 12px;padding:10px}.assistant-composer textarea{font-size:16px;min-height:78px}.assistant-compose-actions{gap:8px;align-items:flex-end}.assistant-compose-actions .button{font-size:11px;min-height:42px;padding:8px 10px;gap:8px}.assistant-compose-actions .assistant-helper{font-size:9px}.assistant-compose-actions .assistant-helper>span{display:none}.assistant-notice{margin:12px 16px}.assistant-settings,.assistant-phone{padding:18px}.settings-card-heading{gap:10px;margin-bottom:17px}.settings-card-heading h3{font-size:18px}.assistant-key-state{font-size:9px;white-space:normal;text-align:center}.assistant-settings input[type="password"],.assistant-settings select{font-size:16px}.assistant-settings-actions{gap:8px}.assistant-settings-actions .button{font-size:11px;padding:9px 10px}.assistant-setting-grid{gap:10px}.assistant-phone-setup>a{font-size:13px}.assistant-phone-code-row{gap:9px}#assistant-phone-code{font-size:19px;letter-spacing:1px}}
 
 /* 3D view: read-only scene of the live joint angles, cups and placement grid. */
-.scene-panel{padding:0 0 4px}
+.scene-panel{padding:0 0 4px;background:#0b1115;border-color:#26363b;color:#dce8e7;color-scheme:dark}
 .scene-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:23px 24px 17px}
 .scene-heading .eyebrow{font-size:9px;margin-bottom:6px}
 .scene-heading p:last-child{font-size:11px;line-height:1.6;color:#7d8a74;margin:8px 0 0;max-width:620px}
@@ -487,6 +487,20 @@ html { background:#f4f6f3; color:#243d35; }
 .scene-toggle{display:flex;align-items:center;gap:6px;font-size:11px;color:#5f7454}
 .scene-toggle input{accent-color:#2f6454;width:15px;height:15px}
 .scene-panel>.fine-print{margin:10px 24px 18px}
+/* Match the audience display without changing other dashboard workspaces. */
+.scene-panel .scene-heading h2{color:#dce8e7}
+.scene-panel .scene-heading .eyebrow{color:#a5f2cf}
+.scene-panel .scene-heading p:last-child,.scene-panel .scene-status,.scene-panel>.fine-print{color:#8fa4a7}
+.scene-panel .scene-canvas-host{background:#10191c;border-color:#2b3c41}
+.scene-panel .scene-badge{background:#10191ce8;color:#bed0d1;border:1px solid #415558}
+.scene-panel .scene-badge[data-tone="ok"]{background:#142720;color:#a5f2cf;border-color:#3a5d53}
+.scene-panel .scene-badge[data-tone="warn"]{background:#2b2319;color:#e3c18c;border-color:#63533a}
+.scene-panel .scene-toggle{color:#bed0d1}
+.scene-panel .scene-toggle input{accent-color:#a5f2cf}
+.scene-panel .scene-controls .button-secondary{background:#10191c;color:#bed0d1;border-color:#415558}
+.scene-panel .scene-controls .button-secondary:hover{background:#1b2b30;color:#a5f2cf;border-color:#6b9586}
+.scene-panel .scene-controls .button-secondary[aria-pressed="true"]{background:#142720;color:#a5f2cf;border-color:#6b9586}
+.scene-panel button:focus-visible,.scene-panel input:focus-visible{outline:3px solid #a5f2cf;outline-offset:3px}
 @media(max-width:580px){.scene-heading{flex-direction:column;padding:19px 18px 14px}.scene-canvas-host{margin:0 10px;height:50vh;min-height:300px}.scene-footer{flex-direction:column;align-items:stretch;padding:12px 18px 0}.scene-controls{justify-content:space-between}.scene-panel>.fine-print{margin:10px 18px 16px}}
 
 /* A batch keeps the pickup-height policy selected before its preview. */
@@ -508,9 +522,869 @@ html { background:#f4f6f3; color:#243d35; }
 .scene-overlay{position:absolute;top:12px;left:12px;right:12px;z-index:2;display:none;justify-content:space-between;align-items:center;gap:10px;pointer-events:none}
 .scene-overlay>*{pointer-events:auto}
 .scene-canvas-host:fullscreen .scene-overlay,.scene-panel.scene-expanded .scene-overlay{display:flex}
-.scene-exit-full{font:inherit;font-size:12px;font-weight:600;padding:8px 13px;border-radius:7px;border:1px solid #cfd5c9;background:rgba(255,255,255,.92);color:#2f4a3c;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-.scene-exit-full:hover{background:#fff}
-.scene-exit-full:focus-visible{outline:2px solid #2f6454;outline-offset:2px}
+.scene-exit-full{font:inherit;font-size:12px;font-weight:600;padding:8px 13px;border-radius:7px;border:1px solid #cfd5c9;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.scene-panel .scene-exit-full{border-color:#415558;background:#10191cf2;color:#bed0d1}
+.scene-panel .scene-exit-full:hover{background:#1b2b30;color:#a5f2cf;border-color:#6b9586}
 .scene-canvas-host:fullscreen{width:100vw;height:100vh;margin:0;border:0;border-radius:0}
 .scene-panel.scene-expanded .scene-canvas-host{position:fixed;inset:0;z-index:1000;margin:0;width:100vw;height:100vh;height:100dvh;min-height:0;border:0;border-radius:0}
 body.scene-expanded-open{overflow:hidden}
+
+/* Shared presentation palette. Keep workflow state, layout and image pixels unchanged. */
+:root {
+  color-scheme: dark;
+  --app-bg: #0b1115;
+  --app-surface: #10191c;
+  --app-raised: #172328;
+  --app-hover: #203138;
+  --app-line: #293a40;
+  --app-line-strong: #41585e;
+  --app-text: #eef5f2;
+  --app-muted: #a4b8bc;
+  --app-subtle: #8b9fa5;
+  --app-accent: #a5f2cf;
+  --app-accent-bg: #17352c;
+  --app-accent-line: #477d68;
+  --app-warn: #edc58e;
+  --app-warn-bg: #302619;
+  --app-warn-line: #735a35;
+  --app-danger: #ffb1a6;
+  --app-danger-bg: #382321;
+  --app-danger-line: #88534c;
+  --app-info: #a8d7f0;
+  --app-info-bg: #192c38;
+  --app-info-line: #426780;
+}
+html, body { background: var(--app-bg); color: var(--app-text); }
+::selection { background: var(--app-accent); color: var(--app-bg); }
+html { scrollbar-color: var(--app-line-strong) var(--app-bg); }
+.topbar { background: var(--app-bg); border-color: var(--app-line); }
+.brand { color: var(--app-text); }
+.brand-light { color: var(--app-muted); }
+.brand-mark i { background: var(--app-accent); }
+.brand-mark i:last-child { background: transparent; border-color: var(--app-accent); }
+.local-label, .eyebrow, h1 span, .intro-copy,
+.workspace-heading > div > p, .view-heading p,
+.section-heading > span, .panel-description, .fine-print,
+.details-chevron, .page-footer { color: var(--app-subtle); }
+.panel-heading .eyebrow { color: var(--app-subtle); }
+.tiny-line, .footer-mark { color: var(--app-accent); }
+.tiny-line { background: var(--app-accent); }
+.panel, .saved-reference-tools { background: var(--app-surface); border-color: var(--app-line); }
+.small-icon, .count-pill { background: var(--app-raised); color: var(--app-muted); }
+.empty-list { color: var(--app-subtle); }
+.navigation-row, .secondary-details, .capture-details { border-color: var(--app-line); }
+.workspace-tab { color: var(--app-muted); }
+.workspace-tab:hover { background: var(--app-raised); color: var(--app-text); }
+.workspace-tab[aria-selected="true"] { background: var(--app-accent-bg); color: var(--app-accent); }
+.secondary-details, .activity-history > summary { color: var(--app-muted); }
+.connection { background: var(--app-raised); color: var(--app-muted); }
+.status-dot { background: var(--app-subtle); }
+.connection.connected .status-dot { background: var(--app-accent); }
+.connection.disconnected { background: var(--app-danger-bg); color: var(--app-danger); }
+.connection.disconnected .status-dot { background: var(--app-danger); }
+
+/* Actions, inputs and focus remain legible on every surface. */
+.button-primary, .send-button { background: var(--app-accent); color: #10251c; border-color: var(--app-accent); }
+.button-primary:not(:disabled):hover, .send-button:not(:disabled):hover { background: #c3ffe3; border-color: #c3ffe3; }
+.button-secondary { background: var(--app-raised); border-color: var(--app-line-strong); color: var(--app-text); }
+.button-secondary:not(:disabled):hover { background: var(--app-hover); border-color: var(--app-accent-line); color: var(--app-accent); }
+.button-warning { background: var(--app-warn); color: #2c2012; border-color: var(--app-warn); }
+.button-warning:not(:disabled):hover { background: #ffdbab; border-color: #ffdbab; }
+.button-stop { background: #b64c43; color: #fff; border-color: #d9776d; }
+.button-stop:not(:disabled):hover { background: #c85c51; border-color: var(--app-danger); }
+.cancel-button { color: var(--app-muted); }
+.cancel-button:not(:disabled):hover { color: var(--app-text); }
+.utility-actions .button { background: transparent; border-color: transparent; color: var(--app-muted); }
+.utility-actions .button:not(:disabled):hover { background: var(--app-raised); color: var(--app-accent); }
+input, select, textarea { color: var(--app-text); background-color: var(--app-raised); border-color: var(--app-line-strong); }
+input::placeholder, textarea::placeholder { color: var(--app-subtle); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--app-accent); }
+select option { background: var(--app-raised); color: var(--app-text); }
+button:focus-visible, a:focus-visible, input:focus-visible,
+select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline-color: var(--app-accent);
+}
+.acknowledgement { color: var(--app-muted); }
+.acknowledgement input { accent-color: var(--app-accent); }
+
+/* Operational feedback keeps its meaning: mint live, amber caution, red error. */
+.mode-panel, .mode-strip { background: var(--app-accent-bg); border-color: var(--app-accent-line); }
+.mode-icon, .mode-badge { color: var(--app-accent); }
+.mode-badge { border-color: var(--app-accent-line); }
+.mode-panel p, .mode-footer, .mode-strip > p { color: var(--app-muted); }
+.mode-footer { border-color: var(--app-line); }
+.mode-footer .status-dot { background: var(--app-accent); }
+.mode-panel.live, .mode-strip.live { background: var(--app-warn-bg); border-color: var(--app-warn-line); }
+.mode-panel.live .mode-icon, .mode-panel.live .mode-badge, .mode-strip.live .mode-badge,
+.mode-panel.live p, .mode-panel.live .mode-footer, .mode-strip.live > p,
+.mode-panel.live .motion-summary { color: var(--app-warn); }
+.mode-panel.live .mode-badge, .mode-strip.live .mode-badge, .mode-panel.live .mode-footer { border-color: var(--app-warn-line); }
+.mode-panel.live .status-dot { background: var(--app-warn); }
+.notice, .stop-panel { background: var(--app-warn-bg); border-color: var(--app-warn-line); color: var(--app-warn); }
+.notice-error, .stop-panel.unconfirmed { background: var(--app-danger-bg); border-color: var(--app-danger-line); color: var(--app-danger); }
+.monitor-banner { background: var(--app-info-bg); border-color: var(--app-info-line); color: var(--app-info); }
+.operator-bar { background: var(--app-surface); border-color: var(--app-line); }
+.operator-bar p { color: var(--app-muted); }
+.activity-indicator { color: var(--app-muted); }
+.activity-indicator.busy .status-dot { background: var(--app-warn); }
+.current-operation { background: var(--app-raised); border-color: var(--app-line); }
+.operation-symbol { color: var(--app-accent); }
+.current-operation h3, .header-task .current-operation h3 { color: var(--app-text); }
+.current-operation p, .header-task .current-operation p { color: var(--app-subtle); }
+.header-task .current-operation { background: transparent; }
+.progress-track { background: var(--app-line); }
+#progress-fill { background: var(--app-accent); }
+.progress-caption { color: var(--app-muted); }
+.event-list li { border-color: var(--app-line); color: var(--app-muted); }
+.event-time, .event-list .event-empty { color: var(--app-subtle); }
+.event-list .error { color: var(--app-danger); }
+.event-list .success { color: var(--app-accent); }
+.quick-panel pre { color: var(--app-muted); }
+
+/* Manual text entry and saved references are shared with the picking workflow. */
+#command-form { background: var(--app-raised); border-color: var(--app-line-strong); }
+#command-form:focus-within { border-color: var(--app-accent-line); box-shadow: 0 0 0 3px #a5f2cf12; }
+#command-input { color: var(--app-text); }
+#command-input::placeholder { color: var(--app-subtle); }
+.command-footer > span, .examples > span { color: var(--app-subtle); }
+.command-footer .status-dot { background: var(--app-accent); }
+.examples button { background: var(--app-raised); border-color: var(--app-line); color: var(--app-muted); }
+.examples button:hover { background: var(--app-hover); color: var(--app-accent); }
+.saved-cups-status { color: var(--app-muted); }
+.saved-cups-status.has-error { color: var(--app-danger); }
+.saved-cups-empty { color: var(--app-subtle); border-color: var(--app-line-strong); background: var(--app-raised); }
+
+/* Robot controls and settings: color overrides only. */
+.robot-controls-shell,
+.robot-controls-panel,
+.robot-controls-shell > .robot-controls-panel {
+  background: var(--app-surface);
+  border-color: var(--app-line);
+}
+.robot-controls-shell > .robot-controls-panel,
+.robot-controls-panel[open] .robot-controls-summary,
+.robot-phase-speeds {
+  border-color: var(--app-line);
+}
+.robot-controls-overview h2,
+.robot-controls-summary strong,
+.robot-tool h3,
+.robot-status-grid dd,
+.robot-handover-target,
+.phase-speed-heading h4 {
+  color: var(--app-text);
+}
+.robot-controls-overview p,
+.robot-controls-summary > span:nth-child(2) > span,
+.robot-status-heading p:last-child,
+.robot-tool-copy,
+.robot-tool label,
+.robot-gripper-row > span,
+.settings-speed .motion-summary,
+.phase-speed-description,
+.phase-speed-applied {
+  color: var(--app-muted);
+}
+.robot-status-heading .eyebrow,
+.robot-status-grid dt,
+.robot-tool label > span,
+.robot-handover-readback .eyebrow,
+.phase-speed-heading > span,
+.phase-speed-default {
+  color: var(--app-subtle);
+}
+.robot-controls-symbol {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+  color: var(--app-accent);
+}
+.robot-controls-summary .details-chevron { color: var(--app-muted); }
+.robot-controls-summary:hover { background: var(--app-raised); }
+.robot-controls-badge,
+.robot-tool-number {
+  color: var(--app-muted);
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+.robot-controls-panel.live .robot-controls-badge {
+  color: var(--app-warn);
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+}
+.robot-tool,
+.robot-status-grid > div,
+.robot-handover-readback,
+.device-speed-field {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+.settings-grid > .robot-tool { background: var(--app-surface); }
+.robot-capability-notice,
+.robot-controls-shell > .robot-capability-notice {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+  color: var(--app-muted);
+}
+.robot-control-attention,
+.robot-controls-shell .robot-control-attention {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+  color: var(--app-warn);
+}
+.robot-speed-entry input,
+.robot-handover-inputs input,
+.phase-speed-field input {
+  background: var(--app-bg);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+  accent-color: var(--app-accent);
+  color-scheme: dark;
+}
+.robot-speed-entry input::placeholder,
+.robot-handover-inputs input::placeholder,
+.phase-speed-field input::placeholder { color: var(--app-subtle); }
+.robot-speed-entry input:focus-visible,
+.robot-handover-inputs input:focus-visible,
+.phase-speed-field input:focus-visible { outline-color: var(--app-accent); }
+#robot-handover-status.unsaved { color: var(--app-warn); }
+.robot-control-proposal,
+.robot-controls-shell > .robot-control-proposal {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+}
+.robot-control-proposal h3 { color: var(--app-text); }
+.robot-control-proposal > p,
+.robot-control-proposal .acknowledgement,
+.robot-control-proposal > .robot-tool-copy,
+.placement-release-review .acknowledgement > span { color: var(--app-muted); }
+.robot-control-proposal .eyebrow { color: var(--app-accent); }
+.robot-control-proposal .acknowledgement input { accent-color: var(--app-accent); }
+.robot-control-proposal .countdown {
+  background: var(--app-raised);
+  color: var(--app-text);
+  border-color: var(--app-line-strong);
+}
+.robot-control-proposal .countdown.expired {
+  background: var(--app-danger-bg);
+  color: var(--app-danger);
+  border-color: var(--app-danger-line);
+}
+
+/* Recovery tools retain their caution treatment; inspection has separate styles. */
+.robot-recovery-tools {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+}
+.robot-recovery-tools h3,
+.robot-recovery-tools .eyebrow { color: var(--app-warn); }
+.robot-recovery-tools > div > p:last-child,
+.robot-recovery-tools > .robot-tool-copy { color: var(--app-muted); }
+
+/* Workflow device selection and its details popover. */
+.device-panel {
+  background: var(--app-surface);
+  border-color: var(--app-line);
+}
+.device-main-row h2,
+.device-choice label,
+.device-choice p,
+.device-message,
+.device-footnote,
+#device-selection-note,
+.device-more { color: var(--app-muted); }
+.device-main-row strong,
+.device-readback dd { color: var(--app-text); }
+.device-readback dt { color: var(--app-subtle); }
+.device-readback,
+.device-footnote { border-color: var(--app-line); }
+.device-select-row select {
+  background: var(--app-raised);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+  color-scheme: dark;
+}
+.device-select-row select option {
+  background: var(--app-raised);
+  color: var(--app-text);
+}
+.device-select-row select option:disabled { color: var(--app-subtle); }
+.device-select-row select:focus-visible { outline-color: var(--app-accent); }
+.device-more > summary:hover { color: var(--app-text); }
+.device-more > div {
+  background: var(--app-raised);
+  border-color: var(--app-line-strong);
+  box-shadow: 0 8px 24px #00000055;
+}
+.device-blocked-reasons {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+  color: var(--app-warn);
+}
+
+/* Confirmed execution owner, queue state and failover order. */
+.active-device-panel {
+  --device-accent: var(--app-accent);
+  --device-wash: var(--app-accent-bg);
+  background: var(--app-surface);
+  border-color: var(--app-line);
+  box-shadow: none;
+}
+.active-device-panel[data-device="cloud"],
+.active-device-panel[data-device="pi"] {
+  --device-accent: var(--app-info);
+  --device-wash: var(--app-info-bg);
+}
+.active-device-panel[data-device="lynx"] {
+  --device-accent: var(--app-accent);
+  --device-wash: var(--app-accent-bg);
+}
+.active-device-panel[data-device="unknown"] {
+  --device-accent: var(--app-muted);
+  --device-wash: var(--app-raised);
+}
+.active-device-panel[data-tone="attention"] { border-color: var(--app-warn-line); }
+.active-device-mark,
+.active-device-route li[aria-current="true"] {
+  background: var(--device-wash);
+  color: var(--device-accent);
+  border-color: color-mix(in srgb, var(--device-accent) 40%, transparent);
+}
+.active-device-title h2 { color: var(--app-text); }
+#active-device-eyebrow,
+#active-device-detail,
+.active-device-route li { color: var(--app-muted); }
+.active-device-route-label,
+.active-device-route .active-device-arrow { color: var(--app-subtle); }
+.active-device-route { border-color: var(--app-line); }
+.active-device-state {
+  background: var(--app-raised);
+  color: var(--app-muted);
+}
+.active-device-panel[data-tone="active"] .active-device-state {
+  background: var(--app-accent-bg);
+  color: var(--app-accent);
+}
+.active-device-panel[data-tone="attention"] .active-device-state {
+  background: var(--app-warn-bg);
+  color: var(--app-warn);
+}
+
+/* Inference source evidence, failover transitions and stale/error states. */
+.inference-panel {
+  background: var(--app-surface);
+  border-color: var(--app-line);
+  border-top-color: var(--app-line-strong);
+}
+.inference-badge,
+.inference-details summary > span {
+  background: var(--app-raised);
+  color: var(--app-muted);
+}
+.inference-label,
+.inference-accepted > p:last-child,
+.inference-reason,
+.inference-details summary,
+.inference-evidence dd,
+.inference-history-note,
+.inference-event { color: var(--app-muted); }
+.inference-accepted strong,
+.inference-routing dd { color: var(--app-text); }
+.inference-routing dt,
+.inference-evidence dt,
+.inference-event time,
+.inference-event-empty { color: var(--app-subtle); }
+.inference-details,
+.inference-routing,
+.inference-event { border-color: var(--app-line); }
+.inference-details summary:hover { color: var(--app-text); }
+.inference-panel[data-tone="mac"] { border-top-color: var(--app-accent-line); }
+.inference-panel[data-tone="mac"] .inference-badge {
+  background: var(--app-accent-bg);
+  color: var(--app-accent);
+}
+.inference-panel[data-tone="pi"] { border-top-color: var(--app-info-line); }
+.inference-panel[data-tone="pi"] .inference-badge {
+  background: var(--app-info-bg);
+  color: var(--app-info);
+}
+.inference-panel[data-tone="switching"] { border-top-color: var(--app-warn-line); }
+.inference-panel[data-tone="switching"] .inference-badge,
+.inference-recovery,
+.inference-stale {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+  color: var(--app-warn);
+}
+.inference-panel[data-tone="stale"] {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+}
+.inference-panel[data-tone="stale"] .inference-badge {
+  background: var(--app-raised);
+  color: var(--app-warn);
+}
+.inference-panel[data-tone="stale"] .inference-accepted strong,
+.inference-panel[data-tone="stale"] .inference-routing dd,
+.inference-event[data-level="warning"] > span { color: var(--app-warn); }
+.inference-panel[data-tone="error"] {
+  background: var(--app-danger-bg);
+  border-color: var(--app-danger-line);
+}
+.inference-panel[data-tone="error"] .inference-badge {
+  background: var(--app-raised);
+  color: var(--app-danger);
+}
+.inference-event[data-level="error"] > span { color: var(--app-danger); }
+
+/* Assistant conversation and API/phone settings. Palette only; existing layout remains. */
+#view-assistant .assistant-chat,
+#view-settings .assistant-settings,
+#view-settings .assistant-phone,
+#view-settings .settings-guide,
+#view-settings .settings-speed {
+  background: var(--app-surface);
+  border-color: var(--app-line);
+  color: var(--app-text);
+  box-shadow: none;
+}
+
+#view-assistant .assistant-chat-heading h2,
+#view-assistant .assistant-welcome h3,
+#view-assistant .assistant-pick-details h4,
+#view-settings .view-heading h2,
+#view-settings .settings-card-heading h3,
+#view-settings .settings-section-heading h3,
+#view-settings .settings-guide h2 {
+  color: var(--app-text);
+}
+
+#view-assistant .assistant-chat-heading .eyebrow,
+#view-settings .settings-card-heading .eyebrow {
+  color: var(--app-subtle);
+}
+
+#view-assistant .assistant-state {
+  background: var(--app-accent-bg);
+  color: var(--app-accent);
+}
+#view-assistant .assistant-state[data-tone="demo"] {
+  background: var(--app-info-bg);
+  color: var(--app-info);
+}
+#view-assistant .assistant-state[data-tone="error"] {
+  background: var(--app-danger-bg);
+  color: var(--app-danger);
+}
+
+#view-assistant .assistant-context,
+#view-assistant .assistant-pick,
+#view-assistant .assistant-pick-scan,
+#view-assistant .assistant-pick-motion,
+#view-settings .assistant-data-note,
+#view-settings .assistant-phone-code-row {
+  border-color: var(--app-line);
+}
+#view-assistant .assistant-context-dot { background: var(--app-accent); }
+#view-assistant .assistant-context strong { color: var(--app-text); }
+#view-assistant .assistant-context p,
+#view-assistant .assistant-context-note,
+#view-assistant .assistant-welcome > p,
+#view-assistant .assistant-helper,
+#view-settings .assistant-helper,
+#view-settings .view-heading p,
+#view-settings .settings-section-heading p,
+#view-settings .settings-guide p {
+  color: var(--app-muted);
+}
+#view-assistant .assistant-notice,
+#view-assistant #assistant-error {
+  background: var(--app-danger-bg);
+  border-color: var(--app-danger-line);
+  color: var(--app-danger);
+}
+
+#view-assistant .assistant-welcome-mark {
+  background: var(--app-accent-bg);
+  color: var(--app-accent);
+}
+#view-assistant .assistant-examples button {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+#view-assistant .assistant-examples button:hover:not(:disabled) {
+  background: var(--app-hover);
+  border-color: var(--app-line-strong);
+  color: var(--app-accent);
+}
+#view-assistant .assistant-examples span { color: var(--app-muted); }
+
+#view-assistant .assistant-message {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+#view-assistant .assistant-message-user {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+}
+#view-assistant .assistant-message h3 { color: var(--app-muted); }
+#view-assistant .assistant-message-user h3 { color: var(--app-accent); }
+#view-assistant .assistant-message .assistant-message-context,
+#view-assistant .assistant-pick-details .assistant-pick-mode {
+  color: var(--app-subtle);
+}
+#view-assistant .assistant-message > p,
+#view-assistant .assistant-groups,
+#view-assistant .assistant-pick-details > p {
+  color: var(--app-text);
+}
+#view-assistant .assistant-message > .assistant-message-context,
+#view-assistant .assistant-message > .assistant-helper,
+#view-assistant .assistant-pick-details > .assistant-helper,
+#view-assistant .assistant-pick-grid-policy {
+  color: var(--app-muted);
+}
+#view-assistant .assistant-pick-status,
+#view-assistant .assistant-pick[data-tone="done"] .assistant-pick-status {
+  color: var(--app-accent);
+}
+#view-assistant .assistant-pick[data-tone="error"] .assistant-pick-status {
+  color: var(--app-danger);
+}
+#view-assistant .assistant-pick-details .assistant-pick-destinations {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+  color: var(--app-text);
+}
+#view-assistant .assistant-pick-reference {
+  background: var(--app-surface);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+}
+#view-assistant .assistant-pick-scan img { background: var(--app-bg); }
+#view-assistant .assistant-pick-scan summary,
+#view-assistant .assistant-pick-motion summary {
+  color: var(--app-muted);
+}
+#view-assistant .assistant-pick-scan summary:hover,
+#view-assistant .assistant-pick-motion summary:hover {
+  color: var(--app-accent);
+}
+
+#view-assistant .assistant-composer {
+  background: var(--app-bg);
+  border-color: var(--app-line-strong);
+  box-shadow: none;
+}
+#view-assistant .assistant-composer:focus-within {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 3px var(--app-accent-bg);
+}
+#view-assistant .assistant-composer textarea {
+  background: transparent;
+  color: var(--app-text);
+  caret-color: var(--app-accent);
+}
+#view-assistant .assistant-composer textarea::placeholder {
+  color: var(--app-subtle);
+  opacity: 1;
+}
+
+#view-settings .assistant-key-state,
+#view-settings #assistant-key-state {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+  color: var(--app-muted);
+}
+#view-settings .assistant-settings label:not(.assistant-check),
+#view-settings .assistant-check {
+  color: var(--app-text);
+}
+#view-settings .assistant-settings input[type="password"],
+#view-settings .assistant-settings select {
+  background: var(--app-bg);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+  caret-color: var(--app-accent);
+  color-scheme: dark;
+}
+#view-settings .assistant-settings input::placeholder {
+  color: var(--app-subtle);
+  opacity: 1;
+}
+#view-settings .assistant-check input { accent-color: var(--app-accent); }
+#view-settings .assistant-access-note {
+  background: var(--app-info-bg);
+  border-color: var(--app-info-line);
+  color: var(--app-info);
+}
+#view-settings #assistant-settings-status { color: var(--app-muted); }
+#view-settings .assistant-phone-symbol {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+  color: var(--app-accent);
+}
+#view-settings .assistant-phone-setup {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+#view-settings .assistant-phone-setup > a,
+#view-settings #assistant-phone-link { color: var(--app-accent); }
+#view-settings .assistant-phone-setup > a:hover,
+#view-settings #assistant-phone-link:hover { color: var(--app-text); }
+#view-settings .assistant-phone-code-row > span,
+#view-settings .assistant-phone-footnote { color: var(--app-subtle); }
+#view-settings #assistant-phone-code { color: var(--app-text); }
+
+/* Movement settings keep the same input states, grid and responsive behavior. */
+#view-settings .settings-speed h3,
+#view-settings .settings-speed .phase-speed-heading h4,
+#view-settings .settings-speed label {
+  color: var(--app-text);
+}
+#view-settings .settings-speed label > span,
+#view-settings .settings-speed .phase-speed-heading > span,
+#view-settings .settings-speed .phase-speed-default {
+  color: var(--app-subtle);
+}
+#view-settings .settings-speed .robot-tool-copy,
+#view-settings .settings-speed .motion-summary,
+#view-settings .settings-speed .phase-speed-description,
+#view-settings .settings-speed .phase-speed-applied {
+  color: var(--app-muted);
+}
+#view-settings .settings-speed .robot-phase-speeds { border-color: var(--app-line); }
+#view-settings .settings-speed .device-speed-field {
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+#view-settings .settings-speed .robot-speed-entry input,
+#view-settings .settings-speed .phase-speed-field input {
+  background: var(--app-bg);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+  accent-color: var(--app-accent);
+  caret-color: var(--app-accent);
+  color-scheme: dark;
+}
+#view-settings .settings-speed input::placeholder {
+  color: var(--app-subtle);
+  opacity: 1;
+}
+
+/* Leave primary buttons to the shared mint treatment; retain clear keyboard focus. */
+#view-assistant .button-secondary,
+#view-settings .assistant-settings .button-secondary,
+#view-settings .settings-speed .button-secondary {
+  background: var(--app-raised);
+  border-color: var(--app-line-strong);
+  color: var(--app-text);
+}
+#view-assistant .button-secondary:hover:not(:disabled),
+#view-settings .assistant-settings .button-secondary:hover:not(:disabled),
+#view-settings .settings-speed .button-secondary:hover:not(:disabled) {
+  background: var(--app-hover);
+  border-color: var(--app-accent-line);
+  color: var(--app-accent);
+}
+#view-settings .assistant-settings .cancel-button,
+#view-settings .settings-speed .cancel-button { color: var(--app-muted); }
+#view-settings .assistant-settings .cancel-button:hover:not(:disabled),
+#view-settings .settings-speed .cancel-button:hover:not(:disabled) { color: var(--app-text); }
+#view-assistant button:focus-visible,
+#view-assistant summary:focus-visible,
+#view-settings .assistant-settings :is(input, select, button):focus-visible,
+#view-settings .assistant-phone a:focus-visible,
+#view-settings .settings-speed :is(input, button):focus-visible {
+  outline-color: var(--app-accent);
+}
+
+/* Picker workflow: camera framing and scan freshness. Image pixels stay unchanged. */
+.image-frame {
+  border-color: var(--app-line);
+  background-color: var(--app-bg);
+  background-image: radial-gradient(var(--app-line) 1px, transparent 1px);
+}
+.image-stage img { background: var(--app-bg); }
+.image-label, .image-time {
+  color: var(--app-text);
+  background: var(--app-surface);
+  border-color: var(--app-line-strong);
+}
+.image-label span { background: var(--app-accent); }
+.empty-camera, .empty-camera p { color: var(--app-muted); }
+.empty-camera h3 { color: var(--app-text); }
+.empty-camera > span { color: var(--app-subtle); }
+.scan-symbol svg { stroke: var(--app-muted); }
+.scan-symbol .cup-symbol { stroke: var(--app-subtle); }
+.scan-meta { color: var(--app-muted); border-color: var(--app-line); }
+.scan-state { background: var(--app-raised); color: var(--app-muted); }
+.scan-state.fresh { background: var(--app-accent-bg); color: var(--app-accent); }
+.scan-state.stale { background: var(--app-warn-bg); color: var(--app-warn); }
+.capture-details { color: var(--app-muted); border-color: var(--app-line); }
+.capture-details code { color: var(--app-text); }
+
+/* Cup selection, measured grip details, and pickup-height choices. */
+#view-pick .section-heading > span { color: var(--app-muted); }
+#view-pick .count-pill { background: var(--app-raised); color: var(--app-muted); }
+.cup-card {
+  color: var(--app-text);
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+.cup-card:hover { background: var(--app-hover); border-color: var(--app-line-strong); }
+.cup-card.selected {
+  color: var(--app-text);
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+  box-shadow: inset 0 0 0 1px var(--app-accent-line);
+}
+.cup-check { color: var(--app-accent); }
+.cup-card .confidence { color: var(--app-muted); }
+.cup-card .cup-status { color: var(--app-accent); }
+.cup-status .status-dot { background: var(--app-accent); }
+.cup-card.blocked {
+  color: var(--app-muted);
+  background: var(--app-surface);
+  border-color: var(--app-line-strong);
+}
+.cup-card.blocked:hover { background: var(--app-raised); }
+.cup-card.blocked .cup-status { color: var(--app-warn); }
+.cup-card.blocked .cup-status .status-dot { background: var(--app-warn); }
+.cup-card.blocked.selected {
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+  box-shadow: inset 0 0 0 1px var(--app-warn-line);
+}
+.cup-card.blocked.selected .cup-check { color: var(--app-warn); }
+.empty-list { color: var(--app-muted); }
+.selection-tools { background: var(--app-raised); border-color: var(--app-line); }
+.selected-summary { color: var(--app-text); }
+.selected-summary > span:last-child { color: var(--app-muted); }
+.selected-reason, .selection-tools .selected-reason { color: var(--app-warn); }
+.pick-height-settings { border-color: var(--app-line); }
+.pick-height-option {
+  color: var(--app-text);
+  background: var(--app-raised);
+  border-color: var(--app-line);
+}
+.pick-height-option span { color: var(--app-muted); }
+.pick-height-option:hover:not(:disabled) { background: var(--app-hover); border-color: var(--app-line-strong); }
+.pick-height-option[aria-pressed="true"] {
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+  box-shadow: inset 0 0 0 1px var(--app-accent-line);
+}
+.pick-height-option[aria-pressed="true"] strong { color: var(--app-accent); }
+.pick-height-option:focus-visible { outline-color: var(--app-accent); }
+
+/* Placement records keep available, occupied, reserved, and unknown distinct. */
+.placement-section { background: var(--app-surface); border-color: var(--app-line); }
+.placement-summary, .placement-observation, .placement-legend { color: var(--app-muted); }
+.placement-summary.has-error { color: var(--app-danger); }
+.placement-slot {
+  color: var(--app-accent);
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+}
+.placement-slot.occupied {
+  color: var(--app-muted);
+  background: var(--app-raised);
+  border-color: var(--app-line-strong);
+}
+.placement-slot.reserved {
+  color: var(--app-warn);
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+}
+.placement-slot.unknown {
+  color: var(--app-info);
+  background: var(--app-info-bg);
+  border-color: var(--app-info-line);
+}
+.placement-slot.proposed {
+  color: var(--app-warn);
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn);
+  box-shadow: inset 0 0 0 1px var(--app-warn);
+}
+.placement-legend .available { background: var(--app-accent); }
+.placement-legend .occupied { background: var(--app-subtle); }
+.placement-legend .reserved { background: var(--app-warn); }
+.placement-legend .unknown { background: var(--app-info); }
+.placement-release-review .acknowledgement > span { color: var(--app-muted); }
+
+/* Batch preparation and the existing explicit confirmation step. */
+.batch-tools, .batch-section { border-color: var(--app-line); }
+.batch-tools strong { color: var(--app-text); }
+.batch-tools p, .batch-section > p { color: var(--app-muted); }
+.batch-progress { color: var(--app-accent); }
+.batch-section > #start-button {
+  color: var(--app-accent);
+  background: var(--app-accent-bg);
+  border-color: var(--app-accent-line);
+}
+.batch-section > #start-button:hover:not(:disabled) { background: var(--app-hover); }
+.proposal-panel { background: var(--app-accent-bg); border-color: var(--app-accent-line); }
+.proposal-top .eyebrow { color: var(--app-accent); }
+.countdown { color: var(--app-muted); }
+.countdown.expired { color: var(--app-warn); }
+.proposal-panel h2 { color: var(--app-text); }
+.proposal-panel h2 > span:last-child, .proposal-panel > p { color: var(--app-muted); }
+.proposal-panel > .proposal-context, .proposal-panel > .fine-print { color: var(--app-muted); }
+.proposal-destinations, .proposal-panel > .proposal-handover {
+  color: var(--app-text);
+  background: var(--app-surface);
+  border-color: var(--app-accent-line);
+}
+.proposal-panel > .proposal-motion { color: var(--app-text); border-color: var(--app-accent-line); }
+.proposal-panel > .proposal-excluded { color: var(--app-warn); }
+#view-pick .cancel-button { color: var(--app-muted); }
+#view-pick .cancel-button:hover:not(:disabled) { color: var(--app-text); }
+
+/* Typed commands and saved visual cup references remain part of the picker. */
+#command-form { background: var(--app-bg); border-color: var(--app-line-strong); }
+#command-form:focus-within {
+  border-color: var(--app-accent-line);
+  box-shadow: 0 0 0 3px var(--app-accent-bg);
+}
+#command-input { color: var(--app-text); background: transparent; }
+#command-input::placeholder { color: var(--app-subtle); }
+.command-footer > span, .examples > span { color: var(--app-muted); }
+.command-footer .status-dot { background: var(--app-accent); }
+.examples button { color: var(--app-muted); background: var(--app-raised); border-color: var(--app-line); }
+.examples button:hover { color: var(--app-text); background: var(--app-hover); }
+.saved-reference-tools { background: var(--app-surface); border-color: var(--app-line); }
+.save-cup-form { border-color: var(--app-line); }
+.save-cup-form label { color: var(--app-text); }
+.save-cup-entry input { color: var(--app-text); background: var(--app-bg); border-color: var(--app-line-strong); }
+.saved-cups-panel .panel-description, .saved-cups-status { color: var(--app-muted); }
+.saved-cups-status.has-error { color: var(--app-danger); }
+.saved-cups-empty { color: var(--app-muted); background: var(--app-raised); border-color: var(--app-line); }
+.saved-cup-card { background: var(--app-raised); border-color: var(--app-line); }
+.saved-cup-thumbnail { background: var(--app-bg); border-color: var(--app-line); }
+.saved-cup-thumbnail img { background: var(--app-bg); }
+.saved-cup-thumbnail span { color: var(--app-subtle); }
+.saved-cup-details h3 { color: var(--app-text); }
+.saved-cup-details p { color: var(--app-muted); }
+.proposal-saved-cup { background: var(--app-surface); border-color: var(--app-accent-line); }
+.proposal-saved-reference .eyebrow { color: var(--app-muted); }
+.proposal-saved-reference strong { color: var(--app-text); }
+.proposal-saved-cup > p { color: var(--app-muted); }
+.proposal-saved-cup > .proposal-saved-hint { color: var(--app-warn); border-color: var(--app-line); }
+
+/* Inspection remains conspicuous; an unconfirmed stop retains danger styling. */
+.stop-panel, .recovery-panel {
+  color: var(--app-warn);
+  background: var(--app-warn-bg);
+  border-color: var(--app-warn-line);
+}
+.stop-panel.unconfirmed {
+  color: var(--app-danger);
+  background: var(--app-danger-bg);
+  border-color: var(--app-danger-line);
+}
+.recovery-panel .eyebrow, .recovery-panel h2, .recovery-panel .acknowledgement { color: var(--app-warn); }
+.recovery-panel .acknowledgement input { accent-color: var(--app-warn); }
+#recovery-error { color: var(--app-warn); }

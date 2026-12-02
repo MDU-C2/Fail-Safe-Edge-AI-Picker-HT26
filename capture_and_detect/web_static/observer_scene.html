@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot scene · Picker Lab</title>
+  <link rel="stylesheet" href="/static/observer_scene.css">
+  <script src="/static/observer_scene.js" defer></script>
+  <script type="module" src="/static/3d/viewer3d.js"></script>
+</head>
+<body>
+  <main id="view-scene" class="audience-scene" data-pose-url="/api/observer/pose" data-scene-theme="audience" aria-label="Robot scene" hidden>
+    <div class="scene-panel">
+      <div id="scene-canvas-host" class="scene-canvas-host"></div>
+      <div class="scene-caption" role="status" aria-live="polite">
+        <span id="scene-badge" class="scene-badge" data-tone="info">CONNECTING</span>
+        <p id="scene-status">Waiting for the robot pose</p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

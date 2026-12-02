@@ -1,157 +1,69 @@
-/* One cached GET stream. The observer has no command or control endpoints. */
+/* Audience observer: cached read-only ownership and an independently paced 3D view. */
 (() => {
   "use strict";
-  const finite = (value) => typeof value === "number" && Number.isFinite(value);
-  const number = (value, digits = 1) => finite(value) ? value.toFixed(digits) : "—";
-  const label = (value) => ({ primary: "Primary computer", secondary: "Raspberry Pi", tertiary: "Lynx" }[value] || (typeof value === "string" ? value : "Unknown"));
-  const title = (value) => typeof value === "string" && value ? value[0].toUpperCase() + value.slice(1) : "Unknown";
+  const roles = ["primary", "secondary", "tertiary"];
+  const names = { primary: "Primary computer", secondary: "Raspberry Pi", tertiary: "Lynx" };
+  const finite = value => typeof value === "number" && Number.isFinite(value);
+  const label = value => Object.hasOwn(names, value) ? names[value] : value;
 
   function reading(snapshot, key, elapsed = 0, online = true) {
     const section = snapshot?.sections?.[key];
-    const age = finite(section?.age_seconds) ? section.age_seconds + elapsed : null;
-    const fresh = Boolean(online && !["offline", "unconfigured"].includes(snapshot?.status)
-      && section?.state === "ok" && section.stale === false && age !== null && age <= (snapshot?.stale_after ?? 20));
-    let stamp = age === null ? "Not received" : `${Math.floor(age)}s ago`;
-    if (section?.state === "unsupported") stamp = "Not supported";
-    else if (section?.state === "auth_error") stamp = "Access rejected";
-    else if (section?.state === "skipped") stamp = age === null ? "Controller unreachable" : `Last known · ${stamp}`;
-    else if (!fresh && age !== null) stamp = `Last known · ${stamp}`;
-    else if (section?.state === "unavailable") stamp = "Unavailable";
-    return { data: section?.data || {}, fresh, stamp, age, state: section?.state };
+    const validAge = finite(section?.age_seconds) && section.age_seconds >= 0 && finite(elapsed) && elapsed >= 0;
+    const age = validAge ? section.age_seconds + elapsed : null;
+    const limit = finite(snapshot?.stale_after) && snapshot.stale_after > 0 ? Math.min(20, snapshot.stale_after) : 20;
+    const fresh = Boolean(online && ["live", "degraded", "demo"].includes(snapshot?.status)
+      && section?.state === "ok" && section.stale === false && age !== null && age <= limit);
+    return { data: section?.data || {}, fresh, age, state: section?.state,
+      stamp: age === null ? "Not received" : `${fresh ? "" : "Last known · "}${Math.floor(age)}s ago` };
   }
 
-  function queueProgress(queue) {
-    if (!Number.isInteger(queue.length) || queue.length < 0 || queue.length > 64 || !Array.isArray(queue.steps)
-        || queue.steps.length !== queue.length) return null;
-    const completed = queue.steps.filter((step) => step?.state === "done").length;
-    return { completed, total: queue.length, percent: queue.length ? completed / queue.length * 100 : 0 };
+  function ownership(snapshot, elapsed = 0, online = true) {
+    const control = reading(snapshot, "control", elapsed, online);
+    const id = typeof control.data.client_id === "string" ? control.data.client_id.trim() : "";
+    const demo = snapshot?.status === "demo";
+    const connected = demo ? "Demo preview" : "Connected";
+    if (!snapshot) return { state: "connecting", name: "Connecting…", role: null,
+      detail: "Waiting for the control signal.", connection: "Connecting", demo: false };
+    if (control.fresh && control.data.active === true && id) {
+      return { state: "active", name: label(id), role: roles.includes(id) ? id : null,
+        detail: demo ? "Simulated control handover." : "Currently holding robot control.", connection: connected, demo };
+    }
+    if (control.fresh && control.data.active === false) {
+      return { state: "idle", name: "Awaiting control", role: null,
+        detail: "No device currently holds robot control.", connection: connected, demo };
+    }
+    const disconnected = !online || snapshot.status === "offline";
+    let detail = control.data.active === true && id ? `Last seen: ${label(id)}. Awaiting a fresh signal.` : "Waiting for a fresh control signal.";
+    let connection = disconnected ? "Connection lost" : "Signal unavailable";
+    if (snapshot.status === "unconfigured") { connection = "Not configured"; detail = "Connect this observer to the robot gateway."; }
+    else if (snapshot.status === "auth_error" || control.state === "auth_error") { connection = "Access rejected"; detail = "The observer could not read control ownership."; }
+    return { state: "unknown", name: disconnected ? "Connection lost" : "Control unknown", role: null, detail, connection, demo };
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { reading, queueProgress, label, number };
+  if (typeof module !== "undefined" && module.exports) module.exports = { reading, ownership };
   if (typeof document === "undefined") return;
   const root = document.getElementById("view-observer");
   if (!root) return;
-  const el = (id) => document.getElementById(`obs-${id}`);
-  const text = (id, value) => { el(id).textContent = String(value ?? "—"); };
+  const el = id => document.getElementById(`obs-${id}`);
+  const frame = el("scene-frame"), present = el("present");
+  const text = (id, value) => { const node = el(id); if (node.textContent !== value) node.textContent = value; };
   let snapshot = null, receivedAt = 0, online = false, running = false, generation = 0;
-  let timer = null, abort = null, lastEvents = "", lastTasks = "";
-
-  function pill(id, value, tone = "") {
-    text(id, value);
-    el(id).dataset.tone = tone;
-  }
-  const date = (value) => {
-    const parsed = new Date(value);
-    return value && Number.isFinite(parsed.valueOf()) ? parsed.toLocaleString() : "—";
-  };
-  const elapsedTime = (seconds) => finite(seconds) ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m` : "—";
+  let timer = null, abort = null, pageActive = true, frameLoaded = false;
+  let presenting = false, presentationAttempt = 0, presentationBusy = false;
 
   function render() {
     const elapsed = snapshot ? Math.max(0, (performance.now() - receivedAt) / 1000) : 0;
-    const get = (key) => reading(snapshot, key, elapsed, online);
-    const health = get("health"), control = get("control"), queue = get("queue"), camera = get("camera"), arms = get("arms");
-    const state = !online && snapshot ? "offline" : snapshot?.status || "connecting";
-    root.dataset.status = state;
-    text("connection", ({ live: "Connected", degraded: "Needs attention", offline: "Connection lost", auth_error: "Access rejected", demo: "Simulated demo", unconfigured: "Not configured" })[state] || "Connecting");
-    text("message", !online && snapshot ? "Observer connection lost. Displayed readings are last known values." : snapshot?.message || "Waiting for gateway readings.");
-    text("source", snapshot?.gateway || "No gateway configured on this dashboard server.");
-    text("gateway-state", health.fresh ? title(health.data.status) : snapshot ? "Unavailable" : "Connecting");
-    const latency = snapshot?.sections?.health?.elapsed_ms;
-    text("gateway-detail", health.fresh ? `${finite(latency) ? Math.round(latency) + " ms · " : ""}${health.stamp}` : health.stamp);
-    text("owner", control.fresh ? control.data.active ? label(control.data.client_id) : "Lease free" : "Unknown");
-    text("owner-detail", control.fresh ? control.data.active ? `Priority ${control.data.priority ?? "—"}` : "No control lease held" : control.data.active ? `Last: ${label(control.data.client_id)} · ${control.stamp}` : control.stamp);
-    const robot = health.data.robot_controller || {}, sensor = health.data.camera || {};
-    text("robot-state", health.fresh ? robot.reachable === true ? ({ motoron: "Motors on", motoroff: "Motors off" }[robot.controller_state] || title(robot.controller_state)) : robot.reachable === false ? "Unreachable" : "Unknown" : "Unknown");
-    text("robot-detail", health.fresh ? `${robot.operation_mode || "Mode unknown"} · RAPID ${robot.rapid_execution_state || "unknown"}` : health.stamp);
-    text("camera-state", health.fresh ? sensor.connected === true ? sensor.ok === false ? "Needs attention" : "Connected" : sensor.connected === false ? "Disconnected" : "Unknown" : "Unknown");
-    text("camera-detail", health.fresh ? `${sensor.provider || "Sensor"} · ${finite(sensor.frame_age_seconds) ? number(sensor.frame_age_seconds, 2) + "s at sample" : "frame age unknown"}` : health.stamp);
-    for (const role of ["primary", "secondary", "tertiary"]) {
-      const active = control.fresh && control.data.active === true && control.data.client_id === role;
-      const card = el(`role-${role}`);
-      card.dataset.active = String(active);
-      card.querySelector("b").textContent = active ? "In control" : control.fresh ? "Not holding control" : "Unknown";
-    }
-    text("lease-note", control.fresh && control.data.active
-      ? `Lease held by ${label(control.data.client_id)}. ${control.data.expires_at ? "Reported expiry: " + date(control.data.expires_at) + ". " : ""}Worker availability is not reported here.`
-      : "Reads the current lease. Worker availability is not reported by this endpoint.");
-
-    const q = queue.data;
-    pill("queue-badge", queue.fresh ? title(q.state) : queue.state === "unsupported" ? "Not supported" : "Last known / unavailable",
-      queue.fresh && q.state === "failed" ? "bad" : queue.fresh && ["done", "running"].includes(q.state) ? "good" : "warn");
-    text("queue-owner", q.owner ? label(q.owner) : q.state === "idle" ? "No queue" : "—");
-    const progress = queueProgress(q);
-    text("queue-count", progress ? `${progress.completed} / ${progress.total}` : "—");
-    const activeSteps = Array.isArray(q.steps) ? q.steps.filter((item) => item?.state === "running").map((item) => item.name).filter(Boolean) : [];
-    text("queue-step", activeSteps.length ? activeSteps.join(" + ").replace(/_/g, " ") : q.state === "done" ? "Finished" : q.state === "idle" ? "Idle" : "—");
-    el("progress-fill").style.width = `${progress?.percent || 0}%`;
-    if (progress) el("progress").setAttribute("aria-valuenow", String(Math.round(progress.percent)));
-    else el("progress").removeAttribute("aria-valuenow");
-    el("progress").setAttribute("aria-valuetext", `${queue.fresh ? "" : "Last known: "}${progress ? `${progress.completed} of ${progress.total} steps complete` : "Progress unavailable"}`);
-
-    for (const arm of ["left", "right"]) {
-      const pose = arms.data[arm] || {}, grip = get(`gripper_${arm}`), job = get(`job_${arm}`);
-      for (const axis of ["x", "y", "z"]) text(`${arm}-${axis}`, number(pose[axis]));
-      text(`${arm}-rotation`, Array.isArray(pose.rotation) ? pose.rotation.map((n) => number(n) + "°").join(" / ") : "—");
-      text(`${arm}-gripper`, finite(grip.data.position) ? `${number(grip.data.position)} mm` : "—");
-      text(`${arm}-tool`, pose.tool || pose.wobj ? `${pose.tool || "—"} / ${pose.wobj || "—"}` : "—");
-      text(`${arm}-config`, ["cf1", "cf4", "cf6", "cfx"].map((k) => finite(pose[k]) ? pose[k] : "—").join(", "));
-      pill(`job-${arm}`, job.fresh ? job.data.message || "Unknown" : "Unknown", job.fresh && job.data.message === "DONE" ? "good" : "");
-      text(`${arm}-ages`, `Gripper: ${grip.stamp} · Job: ${job.stamp}`);
-    }
-    text("camera-provider", sensor.provider);
-    text("frame-age", finite(sensor.frame_age_seconds) ? `${number(sensor.frame_age_seconds, 2)} s · ${health.stamp}` : "—");
-    text("camera-sequence", camera.data.sequence);
-    for (const kind of ["rgb", "depth"]) text(kind, camera.data[`${kind}_available`] === true
-      ? `${camera.data[`${kind}_width`] ?? "—"} × ${camera.data[`${kind}_height`] ?? "—"} ${camera.data[`${kind}_format`] || ""}`
-      : camera.data[`${kind}_available`] === false ? "Unavailable" : "—");
-    const intrinsics = get("intrinsics"), calibration = get("calibration");
-    text("focal", `${number(intrinsics.data.fx)} / ${number(intrinsics.data.fy)}`);
-    text("principal", `${number(intrinsics.data.cx)} / ${number(intrinsics.data.cy)}`);
-    text("calibration", calibration.state === "unsupported" ? "None stored" : date(calibration.data.updated_at));
-    text("calibration-age", `Intrinsics: ${intrinsics.stamp} · Calibration: ${calibration.stamp}`);
-    text("version", health.data.version);
-    text("uptime", elapsedTime(health.data.uptime_seconds));
-    text("security", health.data.security_mode);
-    const legacy = get("robot");
-    text("legacy", legacy.fresh ? legacy.data.connected === true ? "Connected" : legacy.data.connected === false ? "Disconnected" : "Unknown" : legacy.stamp);
-    root.querySelectorAll("[data-obs-age]").forEach((node) => {
-      const r = get(node.dataset.obsAge);
-      node.textContent = r.stamp;
-      node.dataset.stale = String(!r.fresh);
-    });
-    const tasks = get("rapid").data.tasks || [];
-    const taskKey = JSON.stringify(tasks);
-    if (taskKey !== lastTasks) {
-      lastTasks = taskKey;
-      const rows = tasks.map((task) => {
-        const row = document.createElement("tr");
-        for (const value of [task.name, task.execution_state, task.state, (task.modules || []).join(", ")]) {
-          const cell = document.createElement("td"); cell.textContent = value || "—"; row.append(cell);
-        }
-        return row;
-      });
-      if (!rows.length) {
-        const row = document.createElement("tr"), cell = document.createElement("td");
-        cell.colSpan = 4; cell.textContent = "No task readings available."; row.append(cell); rows.push(row);
-      }
-      el("tasks").replaceChildren(...rows);
-    }
-    const events = snapshot?.events || [];
-    text("event-count", `${events.length} changes`);
-    const eventKey = JSON.stringify(events);
-    if (eventKey !== lastEvents) {
-      lastEvents = eventKey;
-      const rows = events.map((event) => {
-        const row = document.createElement("li"), time = document.createElement("time"), source = document.createElement("b"), detail = document.createElement("span");
-        const at = new Date(event.at); time.textContent = Number.isFinite(at.valueOf()) ? at.toLocaleTimeString() : "—";
-        time.dateTime = event.at; source.textContent = event.source; detail.textContent = event.message;
-        row.append(time, source, detail); return row;
-      });
-      if (!rows.length) {
-        const row = document.createElement("li"); row.className = "obs-empty";
-        row.textContent = "Changes in connection, ownership and queue status will appear here."; rows.push(row);
-      }
-      el("events").replaceChildren(...rows);
+    const owner = ownership(snapshot, elapsed, online);
+    root.dataset.state = owner.state;
+    text("owner", owner.name);
+    text("owner-detail", owner.detail);
+    text("owner-kicker", owner.state === "active" ? "IN CONTROL" : "CONTROL STATUS");
+    text("connection", owner.connection);
+    el("demo").hidden = !owner.demo;
+    for (const role of roles) {
+      const active = role === owner.role;
+      el(`role-${role}`).dataset.active = String(active);
+      el(`role-${role}`).setAttribute("aria-label", `${names[role]}${active ? ", in control" : ""}`);
     }
   }
 
@@ -164,31 +76,73 @@
       const response = await fetch("/api/observer", { cache: "no-store", credentials: "same-origin", signal: requestAbort.signal });
       if (!response.ok || response.redirected) throw new Error("Observer unavailable");
       const data = await response.json();
-      if (data?.read_only !== true || !data.sections || !Array.isArray(data.events)) throw new Error("Invalid observer response");
+      if (data?.read_only !== true || !data.sections || typeof data.sections !== "object" || Array.isArray(data.sections)) throw new Error("Invalid observer response");
       if (!running || current !== generation) return;
       snapshot = data; receivedAt = performance.now(); online = true;
     } catch (_) {
       if (!running || current !== generation) return;
       online = false;
-      if (!snapshot) snapshot = { status: "offline", sections: {}, events: [], message: "Observer unavailable." };
+      if (!snapshot) snapshot = { status: "offline", sections: {} };
     } finally { clearTimeout(timeout); }
     if (running && current === generation) {
-      render();
-      timer = setTimeout(() => poll(current), online ? 1000 : 3000);
+      render(); timer = setTimeout(() => poll(current), online ? 1000 : 3000);
     }
   }
 
+  function sceneVisibility() {
+    if (frameLoaded) frame.contentWindow?.postMessage({ type: "picker-observer-visibility", visible: running }, window.location.origin);
+  }
+  frame.addEventListener("load", sceneVisibility);
+  window.addEventListener("message", event => {
+    if (event.source === frame.contentWindow && event.origin === window.location.origin && event.data?.type === "picker-observer-ready") sceneVisibility();
+  });
+
+  function updatePresentation() {
+    const wasPresenting = presenting;
+    presenting = document.fullscreenElement === root || root.classList.contains("observer-presenting");
+    document.body.classList.toggle("observer-presentation-active", presenting);
+    present.setAttribute("aria-pressed", String(presenting));
+    text("present-label", presenting ? "Exit presentation" : "Present");
+    if (wasPresenting && !presenting && !root.hidden && !document.hidden) present.focus();
+  }
+  function exitPresentation() {
+    presentationAttempt += 1;
+    root.classList.remove("observer-presenting");
+    if (document.fullscreenElement === root) document.exitFullscreen?.().catch(() => {});
+    updatePresentation();
+  }
+  present.addEventListener("click", async () => {
+    if (presentationBusy) return;
+    if (presenting) { exitPresentation(); return; }
+    const attempt = ++presentationAttempt;
+    presentationBusy = true;
+    try {
+      if (!root.requestFullscreen) throw new Error("Fullscreen unavailable");
+      await root.requestFullscreen();
+      if (attempt !== presentationAttempt || root.hidden || document.hidden) {
+        if (document.fullscreenElement === root) await document.exitFullscreen?.();
+      }
+    } catch (_) {
+      if (attempt === presentationAttempt && !root.hidden && !document.hidden) root.classList.add("observer-presenting");
+    } finally { presentationBusy = false; updatePresentation(); }
+  });
+  document.addEventListener("fullscreenchange", updatePresentation);
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && presenting) exitPresentation(); });
+
   function sync() {
-    const wanted = !document.hidden && !root.hidden;
+    const wanted = pageActive && !document.hidden && !root.hidden;
+    if (!wanted && root.hidden) exitPresentation();
     if (wanted === running) return;
     running = wanted; generation += 1;
     clearTimeout(timer); abort?.abort();
-    if (running) { render(); poll(generation); }
+    if (running && !frameLoaded) { frameLoaded = true; frame.src = "/observer/scene"; }
+    sceneVisibility();
+    if (running) { online = false; render(); poll(generation); }
   }
   new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("visibilitychange", sync);
-  window.addEventListener("pagehide", () => { running = false; generation += 1; clearTimeout(timer); abort?.abort(); });
-  window.addEventListener("pageshow", sync);
+  window.addEventListener("pagehide", () => { pageActive = false; sync(); exitPresentation(); });
+  window.addEventListener("pageshow", () => { pageActive = true; sync(); });
   setInterval(() => { if (running) render(); }, 1000);
   sync();
 })();

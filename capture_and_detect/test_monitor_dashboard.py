@@ -18,6 +18,7 @@ class FullMonitorTests(unittest.TestCase):
         self.observation = DemoObserver().snapshot()
         self.observation["demo"] = False
         self.observer = Mock(url="http://offline.invalid/api/v1", snapshot=lambda **_: copy.deepcopy(self.observation))
+        self.observer.pose_snapshot.return_value = {"source": "unavailable", "arms": {"left": None, "right": None}}
         self.controller = MonitorController(self.observer, headers={"Authorization": "Bearer diagnostics-only"})
         self.client = TestClient(create_app(self.controller, port=8087, observer_monitor=self.observer,
                                            assistant=MonitorAssistant()),
@@ -41,7 +42,7 @@ class FullMonitorTests(unittest.TestCase):
         self.assertIsNone(state["inventory"])
         self.assertNotIn("diagnostics-only", json.dumps(state))
         self.assertIsNone(self.controller.camera.thread)
-        self.assertIsNone(self.controller.telemetry._thread)
+        self.observer.pose_snapshot.assert_not_called()
 
     def test_every_mutation_is_blocked_even_with_valid_csrf(self):
         state = self.client.get("/api/state").json()
@@ -94,8 +95,18 @@ class FullMonitorTests(unittest.TestCase):
             snapshot.assert_called_with(demand=False)
             self.client.get("/api/state?camera=true")
             snapshot.assert_called_with(demand=True)
-        with patch.object(self.controller.telemetry, "snapshot", return_value={"arms": {}, "error": "private diagnostics-only"}):
-            self.assertNotIn("diagnostics-only", self.client.get("/api/robot-pose").text)
+        self.client.get("/api/robot-pose")
+        self.observer.pose_snapshot.assert_called_once()
+
+    def test_both_3d_routes_share_observer_reader_and_keep_view_clock_identity(self):
+        self.observer.pose_snapshot.return_value = {
+            "source": "live", "clock_id": "observer-clock", "arms": {"left": None, "right": None}, "now": 10}
+        ordinary = self.client.get("/api/robot-pose").json()
+        audience = self.client.get("/api/observer/pose").json()
+        self.assertEqual(self.observer.pose_snapshot.call_count, 2)
+        self.assertEqual(ordinary["clock_id"], self.controller.instance)
+        self.assertEqual(audience["clock_id"], self.controller.instance)
+        self.assertEqual(ordinary["arms"], audience["arms"])
 
     def test_monitor_launch_does_not_call_normal_dashboard_factories(self):
         with patch("web_app.hardware_factory", side_effect=AssertionError("Picker startup")), \

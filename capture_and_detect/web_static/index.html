@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f4f6f3">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b1115">
   <title>Picker Lab · Cup control</title>
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/observer.css">
@@ -109,48 +109,36 @@
         </section>
       </section>
       <!-- OBSERVER START -->
-      <section id="view-observer" class="workspace-view observer" role="tabpanel" aria-label="Gateway observer" tabindex="0" hidden>
-        <div class="obs-heading"><div><p class="eyebrow">ROBOT TELEMETRY</p><h2>Observer<span class="obs-readonly">Read only</span></h2><p>A direct view of the robot, whichever device is in control.</p></div><a class="obs-open" href="/observer" target="_blank" rel="noopener">Open focused view <span aria-hidden="true">↗</span></a></div>
-        <div class="obs-banner" id="obs-banner" role="status"><span class="obs-signal" aria-hidden="true"></span><strong id="obs-connection">Connecting</strong><span id="obs-message">Waiting for gateway readings.</span></div>
-        <section class="obs-overview" aria-label="Connection overview">
-          <article class="obs-metric"><span class="obs-label">Gateway</span><strong id="obs-gateway-state">—</strong><span id="obs-gateway-detail">Awaiting a reading</span><div class="obs-spark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
-          <article class="obs-metric"><span class="obs-label">Control held by</span><strong id="obs-owner">—</strong><span id="obs-owner-detail">Gateway lease ownership</span></article>
-          <article class="obs-metric"><span class="obs-label">Robot controller</span><strong id="obs-robot-state">—</strong><span id="obs-robot-detail">Awaiting a reading</span></article>
-          <article class="obs-metric"><span class="obs-label">Camera</span><strong id="obs-camera-state">—</strong><span id="obs-camera-detail">Awaiting a reading</span></article>
-        </section>
-        <section class="obs-card obs-handover" aria-labelledby="obs-handover-title">
-          <div class="obs-card-heading"><div><p class="eyebrow">CONTROL OWNERSHIP</p><h3 id="obs-handover-title">Follow the handover</h3></div><span class="obs-age" data-obs-age="control">Not received</span></div>
-          <ol class="obs-route" aria-label="Configured worker priority order">
-            <li id="obs-role-primary"><span class="obs-device-icon" aria-hidden="true">01</span><div><strong>Primary computer</strong><span>Highest priority</span></div><b>Not holding control</b></li>
-            <li id="obs-role-secondary"><span class="obs-device-icon" aria-hidden="true">02</span><div><strong>Raspberry Pi</strong><span>Secondary</span></div><b>Not holding control</b></li>
-            <li id="obs-role-tertiary"><span class="obs-device-icon" aria-hidden="true">03</span><div><strong>Lynx</strong><span>Tertiary</span></div><b>Not holding control</b></li>
-          </ol>
-          <p class="obs-caption" id="obs-lease-note">Reads the current lease. Worker availability is not reported by this endpoint.</p>
-        </section>
-        <div class="obs-columns">
-          <div class="obs-main-column">
-            <section class="obs-card" aria-labelledby="obs-queue-title">
-              <div class="obs-card-heading"><div><p class="eyebrow">ACCEPTED WORK</p><h3 id="obs-queue-title">Robot queue</h3></div><span id="obs-queue-badge" class="obs-pill">Unknown</span></div>
-              <div class="obs-queue-summary"><div><span class="obs-label">Queue owner</span><strong id="obs-queue-owner">—</strong></div><div><span class="obs-label">Completed steps</span><strong id="obs-queue-count">—</strong></div><div><span class="obs-label">Current step</span><strong id="obs-queue-step">—</strong></div></div>
-              <div class="obs-progress" id="obs-progress" role="progressbar" aria-label="Completed queue steps" aria-valuemin="0" aria-valuemax="100"><span id="obs-progress-fill"></span></div>
-              <div class="obs-card-foot"><p class="obs-caption">An accepted queue can finish under its original owner after control changes.</p><span class="obs-age" data-obs-age="queue">Not received</span></div>
-            </section>
-            <section class="obs-card" aria-labelledby="obs-arms-title">
-              <div class="obs-card-heading"><div><p class="eyebrow">MEASURED POSE</p><h3 id="obs-arms-title">Two arms. One workspace.</h3></div><span class="obs-age" data-obs-age="arms">Not received</span></div>
-              <div class="obs-arms">
-                <article class="obs-arm"><div class="obs-arm-title"><span class="obs-arm-mark" aria-hidden="true">L</span><h4>Left arm</h4><span id="obs-job-left" class="obs-pill">Unknown</span></div><dl class="obs-coordinates"><div><dt>X <span>mm</span></dt><dd id="obs-left-x">—</dd></div><div><dt>Y <span>mm</span></dt><dd id="obs-left-y">—</dd></div><div><dt>Z <span>mm</span></dt><dd id="obs-left-z">—</dd></div></dl><dl class="obs-details"><div><dt>Rotation XYZ</dt><dd id="obs-left-rotation">—</dd></div><div><dt>Gripper opening</dt><dd id="obs-left-gripper">—</dd></div><div><dt>Tool / work object</dt><dd id="obs-left-tool">—</dd></div><div><dt>Configuration</dt><dd id="obs-left-config">—</dd></div></dl><p class="obs-caption" id="obs-left-ages">Gripper and job readings pending.</p></article>
-                <article class="obs-arm"><div class="obs-arm-title"><span class="obs-arm-mark obs-arm-right" aria-hidden="true">R</span><h4>Right arm</h4><span id="obs-job-right" class="obs-pill">Unknown</span></div><dl class="obs-coordinates"><div><dt>X <span>mm</span></dt><dd id="obs-right-x">—</dd></div><div><dt>Y <span>mm</span></dt><dd id="obs-right-y">—</dd></div><div><dt>Z <span>mm</span></dt><dd id="obs-right-z">—</dd></div></dl><dl class="obs-details"><div><dt>Rotation XYZ</dt><dd id="obs-right-rotation">—</dd></div><div><dt>Gripper opening</dt><dd id="obs-right-gripper">—</dd></div><div><dt>Tool / work object</dt><dd id="obs-right-tool">—</dd></div><div><dt>Configuration</dt><dd id="obs-right-config">—</dd></div></dl><p class="obs-caption" id="obs-right-ages">Gripper and job readings pending.</p></article>
-              </div>
-            </section>
-            <section class="obs-card" aria-labelledby="obs-rapid-title"><div class="obs-card-heading"><div><p class="eyebrow">CONTROLLER PROGRAMS</p><h3 id="obs-rapid-title">RAPID tasks</h3></div><span class="obs-age" data-obs-age="rapid">Not received</span></div><div class="obs-table-wrap"><table class="obs-table"><thead><tr><th scope="col">Task</th><th scope="col">Execution</th><th scope="col">State</th><th scope="col">Modules</th></tr></thead><tbody id="obs-tasks"><tr><td colspan="4">Waiting for task readings.</td></tr></tbody></table></div></section>
+      <section id="view-observer" class="workspace-view observer" role="tabpanel" aria-label="Audience observer" tabindex="0" hidden>
+        <header class="obs-topbar">
+          <div class="obs-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10 16 4l11 6v12l-11 6-11-6Z M5 10l11 6 11-6 M16 16v12"/></svg><span>PICKER<span class="obs-brand-divider">/</span><span class="obs-brand-section">OBSERVER</span></span></div>
+          <div class="obs-tools">
+            <span class="obs-connection"><i aria-hidden="true"></i><span id="obs-connection">Connecting</span></span>
+            <span id="obs-demo" class="obs-demo" hidden>DEMO</span>
+            <a class="obs-open" href="/observer" target="_blank" rel="noopener" aria-label="Open audience display in a new tab">Open display <span aria-hidden="true">↗</span></a>
+            <button id="obs-present" class="obs-present" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg><span id="obs-present-label">Present</span></button>
           </div>
-          <aside class="obs-side-column" aria-label="Camera and connection details">
-            <section class="obs-card" aria-labelledby="obs-camera-title"><div class="obs-card-heading"><div><p class="eyebrow">VISION SENSOR</p><h3 id="obs-camera-title">Camera status</h3></div><span class="obs-camera-icon" aria-hidden="true">◎</span></div><dl class="obs-details"><div><dt>Provider</dt><dd id="obs-camera-provider">—</dd></div><div><dt>Frame age at sample</dt><dd id="obs-frame-age">—</dd></div><div><dt>Sequence</dt><dd id="obs-camera-sequence">—</dd></div><div><dt>RGB</dt><dd id="obs-rgb">—</dd></div><div><dt>Depth</dt><dd id="obs-depth">—</dd></div></dl><p class="obs-caption">Sensor status only. Picker images and cup/grid detections are not relayed here.</p><span class="obs-age" data-obs-age="camera">Not received</span><details class="obs-disclosure"><summary>Intrinsics &amp; calibration</summary><dl class="obs-details"><div><dt>Focal lengths</dt><dd id="obs-focal">—</dd></div><div><dt>Principal point</dt><dd id="obs-principal">—</dd></div><div><dt>Calibration</dt><dd id="obs-calibration">—</dd></div></dl><p class="obs-caption" id="obs-calibration-age">No calibration reading.</p></details></section>
-            <section class="obs-card" aria-labelledby="obs-source-title"><div class="obs-card-heading"><div><p class="eyebrow">DIRECT CONNECTION</p><h3 id="obs-source-title">Observation source</h3></div></div><p id="obs-source" class="obs-address">Not configured</p><dl class="obs-details"><div><dt>Gateway version</dt><dd id="obs-version">—</dd></div><div><dt>Gateway uptime</dt><dd id="obs-uptime">—</dd></div><div><dt>Security</dt><dd id="obs-security">—</dd></div><div><dt>Legacy socket</dt><dd id="obs-legacy">—</dd></div></dl><p class="obs-caption">This page follows the gateway, not the UI workflow device. To survive a Mac disconnect, run the observer on the Ethernet-connected Windows laptop.</p></section>
-          </aside>
+        </header>
+        <div class="obs-stage">
+          <div class="obs-ownership">
+            <p class="obs-eyebrow"><span class="obs-owner-indicator" aria-hidden="true"></span><span id="obs-owner-kicker">CONTROL OWNER</span></p>
+            <div class="obs-announcement" role="status" aria-live="polite" aria-atomic="true"><h2 id="obs-owner">Connecting<span class="obs-loading-dot">…</span></h2><p id="obs-owner-detail" class="obs-owner-detail">Waiting for the control signal.</p></div>
+            <div class="obs-owner-rule" aria-hidden="true"><span></span></div>
+            <p class="obs-system-label">One robot.<br>Three layers of intelligence.</p>
+          </div>
+          <div class="obs-scene" aria-label="Live 3D robot view">
+            <iframe id="obs-scene-frame" title="3D view of the ABB YuMi robot" data-src="/observer/scene" referrerpolicy="same-origin"></iframe>
+          </div>
         </div>
-        <section class="obs-card obs-history" aria-labelledby="obs-history-title"><div class="obs-card-heading"><div><p class="eyebrow">SESSION TIMELINE</p><h3 id="obs-history-title">Observed changes</h3></div><span class="obs-pill" id="obs-event-count">0 changes</span></div><ol id="obs-events" class="obs-events"><li class="obs-empty">Changes in connection, ownership and queue status will appear here.</li></ol><p class="obs-caption">Recorded from status polls while a viewer is open. Brief events between polls may not appear.</p></section>
-        <p class="obs-footnote">Monitoring never acquires control or sends robot commands. Readings are delayed; last known values are marked when the connection is lost.</p>
+        <footer class="obs-footer">
+          <div class="obs-handover-label"><span class="obs-eyebrow">CONTROL PRIORITY</span><span>Automatic handover</span></div>
+          <ol class="obs-route" aria-label="Control priority: primary computer, Raspberry Pi, then Lynx">
+            <li id="obs-role-primary" data-active="false"><span class="obs-route-number" aria-hidden="true">01</span><span>Computer</span><i aria-hidden="true"></i></li>
+            <li id="obs-role-secondary" data-active="false"><span class="obs-route-number" aria-hidden="true">02</span><span>Raspberry Pi</span><i aria-hidden="true"></i></li>
+            <li id="obs-role-tertiary" data-active="false"><span class="obs-route-number" aria-hidden="true">03</span><span>Lynx</span><i aria-hidden="true"></i></li>
+          </ol>
+          <span class="obs-readonly">READ ONLY</span>
+        </footer>
       </section>
       <!-- OBSERVER END -->
       <section id="view-assistant" class="workspace-view" role="tabpanel" aria-labelledby="nav-assistant" tabindex="0" hidden>

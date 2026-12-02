@@ -13,6 +13,8 @@ gets "503 Too many connections" and the dashboard stops. So this reader:
   (10 s) before the next request, so an abandoned request has finished;
 * runs only while a dashboard asked for a pose in the last DEMAND_WINDOW
   seconds, and shares its readings between all open dashboards.
+* gives joints and grippers an equal share of the same paced request budget,
+  with separate timestamps so a new joint reading cannot freshen an old grip.
 
 It never takes the control lease and never sends anything but GET.
 """
@@ -40,7 +42,8 @@ class RobotTelemetry:
     DEMAND_WINDOW = 3.0       # s without a viewer before the reader stops
     MIN_GAP = 0.1             # s between requests, at least
     DUTY_FACTOR = 1.0         # wait >= this x the last request's duration
-    GRIPPER_PERIOD = 2.0      # s between gripper reads (alternating arms)
+    POLL_CYCLE = (("left", "joints"), ("left", "gripper"),
+                  ("right", "joints"), ("right", "gripper"))
     REQUEST_TIMEOUT = 3.0     # s; a slower answer counts as an error
     ERROR_BACKOFF = (12.0, 30.0)  # s; first wait > gateway rws_timeout (10 s), then doubling to the max
 
@@ -58,6 +61,7 @@ class RobotTelemetry:
         self._demand_until = 0.0
         self._arms = {arm: None for arm in ARMS}
         self._grippers = {arm: None for arm in ARMS}
+        self._gripper_times = {arm: None for arm in ARMS}
         self._error: Optional[str] = None
         self._backoff = 0.0
 
@@ -66,9 +70,10 @@ class RobotTelemetry:
     def snapshot(self) -> dict:
         """Latest readings, and keep the reader running for DEMAND_WINDOW seconds.
 
-        Each arm is None or {"joints": [rax_1..rax_6], "arm_angle", "gripper", "t"};
-        "t" and "now" are this process's monotonic clock in seconds, so a
-        viewer can order readings and see how old they are.
+        Each arm is None or {"joints": [rax_1..rax_6], "arm_angle", "gripper",
+        "t", "gripper_t"}. Joint "t", last-valid "gripper_t", and "now" use
+        this process's monotonic clock in seconds. A missing/invalid gripper
+        value never advances its timestamp; before its first valid read it is None.
         """
         with self._lock:
             if self._closed:
@@ -79,7 +84,8 @@ class RobotTelemetry:
                 self._thread.start()
             self._wake.set()
             arms = {arm: None if reading is None else {**reading, "joints": list(reading["joints"]),
-                                                       "gripper": self._grippers[arm]}
+                                                       "gripper": self._grippers[arm],
+                                                       "gripper_t": self._gripper_times[arm]}
                     for arm, reading in self._arms.items()}
             return {"arms": arms, "now": self._clock(), "error": self._error}
 
@@ -136,24 +142,16 @@ class RobotTelemetry:
 
     def _run(self) -> None:
         session = None
-        turn, next_gripper, gripper_turn, joints_since_gripper = 0, 0.0, 0, 0
+        turn = 0
         try:
             while self._wanted():
                 if session is None:
                     session = self._session_factory()
-                now = self._clock()
-                # Always read both arms between optional gripper reads. With
-                # slow RWS replies the request plus duty gap can exceed the
-                # gripper period; a time-only scheduler would starve joints.
-                if joints_since_gripper >= len(ARMS) and now >= next_gripper:
-                    arm, kind = ARMS[gripper_turn % 2], "gripper"
-                    gripper_turn += 1
-                    joints_since_gripper = 0
-                    next_gripper = now + self.GRIPPER_PERIOD
-                else:
-                    arm, kind = ARMS[turn % 2], "joints"
-                    turn += 1
-                    joints_since_gripper += 1
+                # Four fair slots reuse the existing request budget. Neither
+                # slow replies nor frequent gripper reads can starve an arm's
+                # joints. MIN_GAP and the duty wait still bound total RWS load.
+                arm, kind = self.POLL_CYCLE[turn % len(self.POLL_CYCLE)]
+                turn += 1
                 started = self._clock()
                 try:
                     if kind == "joints":
@@ -180,6 +178,8 @@ class RobotTelemetry:
                         self._arms[arm] = reading
                     else:
                         self._grippers[arm] = reading
+                        if reading is not None:
+                            self._gripper_times[arm] = (started + finished) / 2
                 self._sleep(max(self.MIN_GAP, (finished - started) * self.DUTY_FACTOR))
         finally:
             if session is not None:
