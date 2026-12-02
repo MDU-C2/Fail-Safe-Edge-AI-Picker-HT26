@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 import requests
 
 from gateway_observer import (DemoObserver, ENDPOINTS, GatewayObserver, MAX_RESPONSE,
-                              RWS_KEYS, diagnostics_token, normalize_url, observer_from_options, public_data)
-from observer_app import create_observer_app
+                              OVERVIEW_KEYS, RWS_KEYS, diagnostics_token, normalize_url, observer_from_options, public_data)
+from observer_app import OBSERVER_ASSETS, create_observer_app, scene_projection
 
 
 class Response:
@@ -69,6 +69,15 @@ class ObserverTests(unittest.TestCase):
         for _ in range(20):
             self.monitor.snapshot()
         self.assertEqual(len(self.calls), before)
+
+    def test_overview_excludes_retained_details_and_does_not_request_rws(self):
+        self.monitor._poll_once()  # A previous detailed diagnostic populated the cache.
+        self.now += 4
+        self.calls.clear()
+        state = self.monitor.snapshot(overview=True)
+        self.monitor._poll_once()
+        self.assertEqual(set(state["sections"]), set(OVERVIEW_KEYS))
+        self.assertEqual([key for key, _ in self.calls], list(OVERVIEW_KEYS))
 
     def test_no_requests_without_viewer_demand(self):
         self.now += self.monitor.DEMAND_WINDOW + 1
@@ -166,6 +175,19 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(monitor._token, "existing-ui-token")
         self.assertIsNone(monitor._thread)
 
+    def test_device_configuration_uses_main_observer_gateway_not_remote_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "devices.json"
+            path.write_text(json.dumps({"devices": {
+                "mac": {"backend": "local", "gateway": "http://observer.invalid:8000"},
+                "pi": {"backend": "remote", "gateway": "http://worker.invalid:8000"}}}))
+            args = SimpleNamespace(gateway="http://ignored.invalid", device_config=path, observer_token_file=None)
+            with patch("gateway_observer.diagnostics_token", return_value="diagnostics-only"):
+                monitor = observer_from_options(args, mode="live")
+            self.assertEqual(monitor.url, "http://observer.invalid:8000/api/v1")
+            self.assertEqual(monitor._token, "diagnostics-only")
+            monitor.close()
+
     def test_standalone_token_lookup_never_uses_primary_environment(self):
         with patch.dict(os.environ, {"GATEWAY_TOKEN": "primary-secret"}, clear=True), patch.object(Path, "read_text", side_effect=FileNotFoundError):
             self.assertIsNone(diagnostics_token())
@@ -185,7 +207,7 @@ class ObserverHTTPTests(unittest.TestCase):
         self.assertNotIn('/static/app.js', page.text)
         self.assertNotIn('stop-button', page.text)
         self.assertIn('id="view-observer"', page.text)
-        for path in ("/api/stop", "/api/confirm", "/api/control_preview", "/api/observer"):
+        for path in ("/api/stop", "/api/confirm", "/api/control_preview", "/api/observer", "/api/observer/pose", "/api/observer/scene-state", "/observer/scene"):
             self.assertEqual(self.client.post(path, json={}).status_code, 405)
         self.assertEqual(self.client.get("/api/state").status_code, 404)
 
@@ -198,11 +220,52 @@ class ObserverHTTPTests(unittest.TestCase):
         self.assertTrue(data["demo"])
         self.assertTrue(data["read_only"])
         self.assertEqual(data["status"], "demo")
+        self.assertEqual(set(data["sections"]), set(OVERVIEW_KEYS))
+
+    def test_scene_and_vendored_assets_are_same_origin_only_and_read_only(self):
+        for path in ("/observer/scene", "/api/observer/pose", "/api/observer/scene-state", *("/static/" + name for name in OBSERVER_ASSETS)):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(self.client.head(path).status_code, 200)
+                self.assertEqual(self.client.put(path).status_code, 405)
+                self.assertEqual(self.client.get(path, headers={"Origin": "https://evil.invalid"}).status_code, 403)
+        scene = self.client.get("/observer/scene")
+        self.assertIn("frame-ancestors 'self'", scene.headers["content-security-policy"])
+        self.assertIn("frame-src 'self'", self.client.get("/").headers["content-security-policy"])
+        self.assertIn("frame-ancestors 'none'", self.client.get("/").headers["content-security-policy"])
+        for asset in ("3d/other.js", "3d/../web_app.py", "..%2Fgateway_observer.py", "observer_scene.html"):
+            self.assertEqual(self.client.get("/static/" + asset).status_code, 404)
+
+    def test_pose_is_simulated_only_in_explicit_demo_and_matches_home(self):
+        from robot_client import RobotClient
+        payload = self.client.get("/api/observer/pose").json()
+        self.assertEqual(payload["source"], "simulated")
+        for arm, reading in payload["arms"].items():
+            self.assertEqual(reading["joints"], list(RobotClient.HOME_JOINTS))
+            self.assertEqual(reading["arm_angle"], RobotClient.HOME_ARM_ANGLES[arm])
+        from fastapi.testclient import TestClient
+        with TestClient(create_observer_app(None), base_url="http://127.0.0.1:8088", client=("127.0.0.1", 40001)) as client:
+            unavailable = client.get("/api/observer/pose").json()
+            self.assertEqual(unavailable["source"], "unavailable")
+            self.assertEqual(unavailable["arms"], {"left": None, "right": None})
+            self.assertEqual(client.get("/api/observer").json()["status"], "unconfigured")
+
+    def test_demo_cycles_all_control_roles_without_changing_original_queue_owner(self):
+        for elapsed, role in ((0, "primary"), (15, "secondary"), (30, "tertiary"), (45, "primary")):
+            with patch("gateway_observer.time.monotonic", return_value=self.monitor.started + elapsed):
+                data = self.client.get("/api/observer").json()["sections"]
+                self.assertEqual(data["control"]["data"]["client_id"], role)
+                self.assertEqual(data["queue"]["data"]["owner"], "primary")
 
     def test_cross_origin_bad_hosts_and_unlisted_assets_are_rejected(self):
         self.assertEqual(self.client.get("/api/observer", headers={"Origin": "https://evil.invalid"}).status_code, 403)
         self.assertEqual(self.client.get("/api/observer", headers={"Host": "evil.invalid"}).status_code, 403)
         self.assertEqual(self.client.get("/static/app.js").status_code, 404)
+        from fastapi.testclient import TestClient
+        with TestClient(self.client.app, base_url="http://127.0.0.1:8088", client=("192.0.2.1", 40001)) as remote:
+            self.assertEqual(remote.get("/api/observer/pose").status_code, 403)
 
     def test_main_dashboard_exposes_same_tab_with_existing_authentication(self):
         from fastapi.testclient import TestClient
@@ -210,14 +273,266 @@ class ObserverHTTPTests(unittest.TestCase):
         controller = Mock()
         controller.astra_named_matching = False
         controller.state.return_value = {"csrf_token": "test-csrf"}
+        controller.robot_pose.return_value = self.monitor.pose_snapshot()
         app = create_app(controller, observer_monitor=self.monitor)
         with TestClient(app, base_url="http://127.0.0.1:8080") as client:
             self.assertEqual(client.get("/api/observer").status_code, 200)
             self.assertIn('id="nav-observer"', client.get("/").text)
             self.assertEqual(client.get("/observer").status_code, 200)
+            self.assertEqual(client.get("/api/observer/pose").json()["source"], "simulated")
+            self.assertIn("frame-ancestors 'self'", client.get("/observer/scene").headers["content-security-policy"])
+            self.assertIn("frame-ancestors 'none'", client.get("/").headers["content-security-policy"])
             self.assertEqual(client.get("/api/observer", headers={"Origin": "https://evil.invalid"}).status_code, 403)
         controller.start.assert_called_once()
         controller.close.assert_called_once()
+
+
+class ObserverPoseTests(unittest.TestCase):
+    def setUp(self):
+        self.reading = {"joints": [0, -130, 30, 0, 40, 0], "arm_angle": 135, "gripper": 10, "t": 95}
+        self.reader = Mock()
+        self.reader.snapshot.return_value = {"arms": {"left": self.reading, "right": None}, "now": 100,
+                                             "error": "private-token http://private.invalid"}
+        self.factory = Mock(return_value=self.reader)
+        self.monitor = GatewayObserver("http://observer.invalid:8000", "private-token", telemetry_factory=self.factory)
+        self.addCleanup(self.monitor.close)
+
+    def test_pose_reader_is_lazy_shared_fixed_to_observer_gateway_and_sanitized(self):
+        scene = self.monitor.scene_snapshot()
+        self.assertFalse(scene["scene_available"])
+        self.assertIsNone(scene["inventory"])
+        self.monitor.snapshot(overview=True)
+        self.factory.assert_not_called()
+        first = self.monitor.pose_snapshot()
+        self.assertEqual(scene["pose_clock_id"], first["clock_id"])
+        for _ in range(10):
+            result = self.monitor.pose_snapshot()
+            self.assertEqual(result["clock_id"], first["clock_id"])
+        self.factory.assert_called_once()
+        self.assertEqual(self.factory.call_args.args,
+                         ("http://observer.invalid:8000/api/v1", {"X-Dev-Client": "diagnostics", "Authorization": "Bearer private-token"}))
+        self.assertNotIn("private", json.dumps(first))
+        self.assertEqual(first["arms"]["left"]["t"], 95, "Failures retain the actual observation time")
+        self.assertEqual(first["arms"]["right"], None, "Never fill missing readings with a home pose")
+        self.assertEqual(self.monitor._detail_until, 0)
+        self.monitor.close()
+        self.monitor.close()
+        self.reader.close.assert_called_once()
+        self.assertEqual(self.monitor.pose_snapshot()["source"], "unavailable")
+        self.assertEqual(self.factory.call_count, 1, "A closed observer cannot restart its reader")
+
+    def test_standalone_lifespan_closes_shared_reader(self):
+        from fastapi.testclient import TestClient
+        with patch.object(self.monitor, "start") as start:
+            with TestClient(create_observer_app(self.monitor), base_url="http://127.0.0.1:8088", client=("127.0.0.1", 40000)) as client:
+                client.get("/api/observer/pose")
+                client.get("/api/observer/pose")
+                self.reader.close.assert_not_called()
+            start.assert_called_once()
+        self.reader.close.assert_called_once()
+        self.factory.assert_called_once()
+
+    def test_main_observer_pose_shares_selected_worker_and_respects_access(self):
+        from fastapi.responses import JSONResponse
+        from fastapi.testclient import TestClient
+        from web_app import create_app
+        controller = Mock(astra_named_matching=False)
+        controller.robot_pose.return_value = {"source": "live", "clock_id": "worker-clock", "arms": {"left": self.reading, "right": None}}
+        access = Mock(check=Mock(return_value=None))
+        with patch.object(self.monitor, "start"):
+            with TestClient(create_app(controller, observer_monitor=self.monitor, access=access),
+                            base_url="http://127.0.0.1:8080") as client:
+                self.assertEqual(client.get("/api/observer/pose").json()["clock_id"], "worker-clock")
+                access.check.return_value = JSONResponse({"detail": "Pairing required"}, status_code=401)
+                for path in ("/api/observer/pose", "/api/observer/scene-state", "/observer/scene", "/static/observer_scene.js"):
+                    self.assertEqual(client.get(path).status_code, 401)
+        controller.robot_pose.assert_called_once()
+        self.factory.assert_not_called()
+
+    def test_other_monitor_shutdown_failure_does_not_leave_pose_reader_open(self):
+        from fastapi.testclient import TestClient
+        from web_app import create_app
+        controller = Mock(astra_named_matching=False)
+        devices = Mock()
+        devices.close.side_effect = RuntimeError("device monitor failed")
+        self.monitor.pose_snapshot()
+        with patch.object(self.monitor, "start"):
+            with self.assertRaisesRegex(RuntimeError, "device monitor failed"):
+                with TestClient(create_app(controller, device_monitor=devices, observer_monitor=self.monitor),
+                                base_url="http://127.0.0.1:8080") as client:
+                    client.get("/api/observer/pose")
+        self.reader.close.assert_called_once()
+
+
+class ObserverSceneTests(unittest.TestCase):
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        from web_app import create_app
+        self.state = {"instance_id": "dashboard-clock", "pose_clock_id": "pi-clock", "device_epoch": "epoch-7",
+                      "devices": {"active_id": "pi", "private_config": "hidden-secret"},
+                      "csrf_token": "test-csrf", "assistant": {"api_key": "hidden-secret"},
+                      "motion": {"tag_offset_mm": [5, -2, 0], "private_config": "hidden-secret"},
+                      "inventory": {"capture": "scan-123", "images": {"rgb": "/private/hidden-secret"},
+                                    "cups": [{"id": 1, "robot_mm": {"x": 310, "y": 20, "z": 80}, "diameter": 65,
+                                              "status": "placed", "pick_available": False, "private_config": "hidden-secret",
+                                              "motion": {"completed_steps": ["grip_cup", "right_grip", "left_release", "right_release"],
+                                                         "done_at": {"grip_cup": 90, "right_grip": 95, "left_release": 96, "right_release": 100},
+                                                         "placement": {"id": 2, "x": 600, "y": -200, "z": 40, "private_config": "hidden-secret"},
+                                                         "receipt": "hidden-secret"}}],
+                                    "tray": {"corners": [[270, -140], [280, 370], [740, 370], [730, -160]],
+                                             "wall_height_mm": 100, "pin_height_mm": 60, "pin_spacing_mm": 30,
+                                             "pin_rows": [{"start": [272, 40], "end": [704, 29], "half_width_mm": 19,
+                                                           "private_config": "hidden-secret"}], "about": "hidden-secret"}},
+                      "placement_grid": {"locations": [{"id": 2, "x": 600, "y": -200, "occupied": True,
+                                                        "reserved": False, "vision_blocked": False, "receipt": "hidden-secret"}],
+                                         "private_config": "hidden-secret"}}
+        self.pose = {"source": "live", "clock_id": "pi-clock", "device_id": "pi", "device_epoch": "epoch-7", "now": 101,
+                     "arms": {"left": {"joints": [0, -130, 30, 0, 40, 0], "arm_angle": 135,
+                                       "gripper": 10, "t": 100.5, "private_config": "hidden-secret"}, "right": None},
+                     "error": "upstream hidden-secret", "private_config": "hidden-secret"}
+        self.controller = Mock(astra_named_matching=False)
+        self.controller.state.side_effect = lambda: copy.deepcopy(self.state)
+        self.controller.robot_pose.side_effect = lambda: copy.deepcopy(self.pose)
+        self.monitor = Mock(spec=DemoObserver)
+        self.monitor.pose_snapshot.side_effect = AssertionError("Do not start a second gateway pose reader")
+        self.client = TestClient(create_app(self.controller, observer_monitor=self.monitor), base_url="http://127.0.0.1:8080")
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+
+    def test_scene_preserves_cups_grip_timestamps_tray_and_grid_without_private_state(self):
+        response = self.client.get("/api/observer/scene-state")
+        self.assertEqual(response.status_code, 200)
+        scene = response.json()
+        self.assertTrue(scene["read_only"])
+        self.assertTrue(scene["scene_available"])
+        self.assertEqual(scene["inventory"]["capture"], "scan-123")
+        cup = scene["inventory"]["cups"][0]
+        self.assertEqual(cup["robot_mm"], self.state["inventory"]["cups"][0]["robot_mm"])
+        self.assertEqual(cup["motion"]["done_at"], self.state["inventory"]["cups"][0]["motion"]["done_at"])
+        self.assertEqual(cup["motion"]["placement"], {"x": 600, "y": -200, "z": 40})
+        self.assertEqual(scene["motion"], {"tag_offset_mm": [5, -2, 0]})
+        self.assertEqual(scene["inventory"]["tray"]["pin_rows"], [{"start": [272, 40], "end": [704, 29], "half_width_mm": 19}])
+        self.assertEqual(scene["placement_grid"]["locations"][0]["occupied"], True)
+        self.assertNotIn("hidden-secret", response.text)
+        self.assertNotIn("csrf", response.text)
+        self.assertNotIn("assistant", response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_scene_and_pose_keep_same_main_worker_identity_across_selection_changes(self):
+        for device, epoch, clock in (("pi", "epoch-7", "pi-clock"), ("lynx", "epoch-8", "lynx-clock")):
+            self.state.update(pose_clock_id=clock, device_epoch=epoch, devices={"active_id": device})
+            self.pose.update(clock_id=clock, device_id=device, device_epoch=epoch)
+            scene = self.client.get("/api/observer/scene-state").json()
+            pose = self.client.get("/api/observer/pose").json()
+            ordinary = self.client.get("/api/robot-pose").json()
+            self.assertEqual((scene["devices"]["active_id"], scene["device_epoch"], scene["pose_clock_id"]),
+                             (pose["device_id"], pose["device_epoch"], pose["clock_id"]))
+            self.assertEqual(scene["device_epoch"], epoch)
+            self.assertEqual(pose["device_epoch"], epoch)
+            self.assertEqual(pose["device_id"], device)
+            self.assertEqual(pose["clock_id"], ordinary["clock_id"])
+            self.assertEqual(pose["arms"]["left"]["t"], ordinary["arms"]["left"]["t"])
+            self.assertNotIn("hidden-secret", json.dumps(pose))
+        self.monitor.pose_snapshot.assert_not_called()
+
+    def test_pose_preserves_independent_gripper_time_and_legacy_absence(self):
+        reading = self.pose["arms"]["left"]
+        legacy = self.client.get("/api/observer/pose").json()["arms"]["left"]
+        self.assertNotIn("gripper_t", legacy, "Older workers use the frontend's joint-time compatibility path")
+        for stamp in (None, 99.25):
+            reading["gripper_t"] = stamp
+            projected = self.client.get("/api/observer/pose").json()["arms"]["left"]
+            self.assertIn("gripper_t", projected)
+            self.assertEqual(projected["gripper_t"], stamp)
+            self.assertEqual(projected["t"], 100.5)
+        reading["gripper"] = 26
+        self.assertIsNone(self.client.get("/api/observer/pose").json()["arms"]["left"]["gripper"])
+
+    def test_main_before_scan_and_full_monitor_do_not_invent_inventory(self):
+        self.state.update(inventory=None, placement_grid=None, motion=None)
+        scene = self.client.get("/api/observer/scene-state").json()
+        self.assertTrue(scene["scene_available"])
+        self.assertIsNone(scene["inventory"])
+        self.assertIsNone(scene["placement_grid"])
+        self.state.pop("pose_clock_id")
+        self.state.pop("devices")
+        self.state.pop("device_epoch")
+        self.pose.update(clock_id="dashboard-clock", device_id=None, device_epoch=None)
+        scene = self.client.get("/api/observer/scene-state").json()
+        pose = self.client.get("/api/observer/pose").json()
+        self.assertEqual(scene["pose_clock_id"] or scene["instance_id"], pose["clock_id"])
+
+    def test_routes_are_get_head_only_and_state_failure_is_explicit_and_sanitized(self):
+        headers = {"Origin": "http://127.0.0.1:8080", "X-CSRF-Token": "test-csrf"}
+        for path in ("/api/observer/scene-state", "/api/observer/pose"):
+            self.assertEqual(self.client.head(path).status_code, 200)
+            for method in ("POST", "PUT", "DELETE"):
+                self.assertEqual(self.client.request(method, path, headers=headers).status_code, 405)
+            self.assertEqual(self.client.get(path, headers={"Origin": "https://foreign.invalid"}).status_code, 403)
+        self.controller.state.side_effect = RuntimeError("hidden-secret")
+        response = self.client.get("/api/observer/scene-state")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("hidden-secret", response.text)
+        self.controller.robot_pose.side_effect = RuntimeError("hidden-secret")
+        response = self.client.get("/api/observer/pose")
+        self.assertEqual(response.json()["source"], "unavailable")
+        self.assertEqual(response.json()["arms"], {"left": None, "right": None})
+        self.assertNotIn("hidden-secret", response.text)
+
+    def test_standalone_empty_scene_shares_pose_clock_without_starting_pose_reader(self):
+        from fastapi.testclient import TestClient
+        demo = DemoObserver()
+        with TestClient(create_observer_app(demo), base_url="http://127.0.0.1:8088", client=("127.0.0.1", 40001)) as client:
+            scene = client.get("/api/observer/scene-state").json()
+            pose = client.get("/api/observer/pose").json()
+            self.assertEqual(scene["pose_clock_id"], pose["clock_id"])
+            self.assertFalse(scene["scene_available"])
+            self.assertIsNone(scene["inventory"])
+            self.assertIsNone(scene["placement_grid"])
+
+    def test_invalid_visual_values_do_not_escape_as_nested_data_or_nonfinite_json(self):
+        self.state["motion"]["tag_offset_mm"] = {"token": "hidden-secret"}
+        self.state["inventory"]["cups"][0]["diameter"] = float("nan")
+        self.state["inventory"]["cups"][0]["robot_mm"]["x"] = {"token": "hidden-secret"}
+        self.state["inventory"]["tray"]["pin_rows"][0]["start"] = [float("inf"), 0]
+        projected = scene_projection(self.state)
+        encoded = json.dumps(projected, allow_nan=False)
+        self.assertNotIn("hidden-secret", encoded)
+        self.assertEqual(projected["inventory"]["tray"]["pin_rows"], [])
+
+    def test_actual_demo_scene_matches_main_cups_tray_and_three_axis_offset(self):
+        from contextlib import redirect_stdout
+        import io
+        from fastapi.testclient import TestClient
+        from web_app import create_app, demo_factory
+        from web_controller import WebController
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()), \
+                patch("requests.Session.request", side_effect=AssertionError("Offline demo must not contact a robot")):
+            controller = WebController(demo_factory(Path(directory)), mode="demo")
+            try:
+                with TestClient(create_app(controller, observer_monitor=DemoObserver()),
+                                base_url="http://127.0.0.1:8080") as client:
+                    # Lifespan starts the controller normally; wait for its
+                    # initialization and scan once using synthetic data only.
+                    controller._worker.submit(lambda: None).result(timeout=3)
+                    controller.session.scan()
+                    controller.publish_session()
+                    state = client.get("/api/state").json()
+                    scene = client.get("/api/observer/scene-state").json()
+                    pose = client.get("/api/observer/pose").json()
+                    self.assertEqual(scene["motion"]["tag_offset_mm"], [-115.0, 0.0, 40.0])
+                    self.assertEqual(scene["motion"]["tag_offset_mm"], state["motion"]["tag_offset_mm"])
+                    self.assertEqual(scene["instance_id"], state["instance_id"])
+                    self.assertEqual(scene["instance_id"], pose["clock_id"])
+                    self.assertEqual(pose["source"], "simulated")
+                    self.assertEqual(len(scene["inventory"]["cups"]), len(state["inventory"]["cups"]))
+                    for shown, ordinary in zip(scene["inventory"]["cups"], state["inventory"]["cups"]):
+                        for key in ("id", "robot_mm", "diameter", "status", "pick_available", "motion"):
+                            self.assertEqual(shown[key], ordinary[key])
+                    self.assertEqual(scene["inventory"]["tray"]["corners"], state["inventory"]["tray"]["corners"])
+                    self.assertEqual(scene["inventory"]["tray"]["pin_rows"][0]["start"], state["inventory"]["tray"]["pin_rows"][0]["start"])
+            finally:
+                controller.close()
 
 
 if __name__ == "__main__":

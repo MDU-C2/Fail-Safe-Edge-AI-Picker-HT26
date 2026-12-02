@@ -97,7 +97,7 @@ class RobotTelemetryTests(unittest.TestCase):
 
         def get(url, **kwargs):
             calls.append(url.rsplit("/", 2)[-2:])
-            now[0] += 1.2  # With the duty gap this exceeds GRIPPER_PERIOD.
+            now[0] += 1.2  # Slow replies must not bias the schedule toward either kind.
             return original_get(url, **kwargs)
 
         session.get = get
@@ -106,9 +106,9 @@ class RobotTelemetryTests(unittest.TestCase):
         telemetry._wanted = lambda: len(calls) < 9
         telemetry._sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
         telemetry._run()
-        self.assertEqual(calls, [["left", "joints"], ["right", "joints"], ["left", "gripper"],
-                                 ["left", "joints"], ["right", "joints"], ["right", "gripper"],
-                                 ["left", "joints"], ["right", "joints"], ["left", "gripper"]])
+        self.assertEqual(calls, [["left", "joints"], ["left", "gripper"], ["right", "joints"], ["right", "gripper"],
+                                 ["left", "joints"], ["left", "gripper"], ["right", "joints"], ["right", "gripper"],
+                                 ["left", "joints"]])
         self.assertEqual(gateway.open_sessions, 0)
         self.assertIsNotNone(telemetry._arms["left"])
         self.assertIsNotNone(telemetry._arms["right"])
@@ -116,7 +116,7 @@ class RobotTelemetryTests(unittest.TestCase):
     def make(self, gateway, **overrides):
         telemetry = RobotTelemetry("http://gateway:8000/api/v1/", {"Authorization": "Bearer t"},
                                    session_factory=gateway.session)
-        for name, value in {"DEMAND_WINDOW": 1.0, "GRIPPER_PERIOD": 0.2, **overrides}.items():
+        for name, value in {"DEMAND_WINDOW": 1.0, **overrides}.items():
             setattr(telemetry, name, value)
         self.addCleanup(telemetry.close)
         return telemetry
@@ -136,6 +136,7 @@ class RobotTelemetryTests(unittest.TestCase):
         snapshot = telemetry.snapshot()
         self.assertEqual(snapshot["arms"]["left"]["joints"], [0, -130, 30, 0, 40, 0])
         self.assertEqual(snapshot["arms"]["left"]["gripper"], 12.5)
+        self.assertIsNotNone(snapshot["arms"]["left"]["gripper_t"])
         self.assertEqual(snapshot["arms"]["right"]["arm_angle"], -135)
         self.assertLessEqual(snapshot["arms"]["right"]["t"], snapshot["now"])
         self.assertEqual(gateway.max_in_flight, 1)
@@ -190,7 +191,89 @@ class RobotTelemetryTests(unittest.TestCase):
         self.watch(telemetry, 0.6)
         left = telemetry.snapshot()["arms"]["left"]
         self.assertIsNone(left["gripper"])
+        self.assertIsNone(left["gripper_t"])
         self.assertEqual(left["arm_angle"], 135)
+
+    def scripted_grippers(self, left_values, *, right_values=None, latency=0.02):
+        """Run real request/parsing/snapshot code on a deterministic clock."""
+        now, calls, snapshots, waits, sessions = [0.0], [], [], [], []
+        values = {"left": iter(left_values), "right": iter(right_values or [12.5] * len(left_values))}
+
+        def get(url, **kwargs):
+            arm, kind = url.rsplit("/", 2)[-2:]
+            started = now[0]
+            now[0] += latency
+            calls.append((arm, kind, started, now[0]))
+            if kind == "joints":
+                reply = {"arm": arm, "joints": [0, -130, 30, 0, 40, 0], "arm_angle": 135}
+            else:
+                value = next(values[arm])
+                if isinstance(value, Exception):
+                    raise value
+                reply = value if isinstance(value, dict) else {"arm": arm, "position": value}
+            response = Mock(status_code=200)
+            response.json.return_value = reply
+            return response
+
+        def session():
+            result = Mock(get=get)
+            sessions.append(result)
+            return result
+
+        telemetry = RobotTelemetry("http://gateway:8000/api/v1", {}, session_factory=session, clock=lambda: now[0])
+        # _run is the current worker; snapshots must not start another thread.
+        telemetry._thread = Mock(is_alive=lambda: True)
+        telemetry._wanted = lambda: len(calls) < 4 * len(left_values)
+
+        def sleep(seconds):
+            snapshots.append(telemetry.snapshot())
+            waits.append(seconds)
+            now[0] += seconds
+
+        telemetry._sleep = sleep
+        telemetry._run()
+        return calls, snapshots, waits, sessions
+
+    def test_partial_gripper_values_have_their_own_timestamps_between_joint_reads(self):
+        left_values, right_values = [25, 18.5, 12, 3, 0], [0, 5, 12.5, 20, 25]
+        calls, snapshots, waits, sessions = self.scripted_grippers(left_values, right_values=right_values)
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue(all(wait == RobotTelemetry.MIN_GAP for wait in waits))
+        self.assertIsNone(snapshots[0]["arms"]["left"]["gripper_t"])
+        for index, (arm, kind, started, finished) in enumerate(calls):
+            reading = snapshots[index]["arms"][arm]
+            self.assertAlmostEqual(reading["gripper_t"] if kind == "gripper" else reading["t"],
+                                   (started + finished) / 2)
+        self.assertEqual([snapshots[i]["arms"]["left"]["gripper"] for i in range(1, len(calls), 4)], left_values)
+        self.assertEqual([snapshots[i]["arms"]["right"]["gripper"] for i in range(3, len(calls), 4)], right_values)
+        first, next_joint = snapshots[1]["arms"]["left"], snapshots[4]["arms"]["left"]
+        self.assertGreater(next_joint["t"], first["t"])
+        self.assertEqual(next_joint["gripper_t"], first["gripper_t"], "Joint reads cannot make the gripper look fresh")
+        left_times = [snapshots[i]["arms"]["left"]["gripper_t"] for i in range(1, len(calls), 4)]
+        self.assertTrue(all(abs(b - a - 0.48) < 1e-8 for a, b in zip(left_times, left_times[1:])))
+
+    def test_invalid_gripper_values_never_advance_the_last_valid_timestamp(self):
+        invalid = [40, -1, True, float("nan"), None, {"arm": "right", "position": 10}]
+        _, snapshots, _, _ = self.scripted_grippers([12, *invalid, 20])
+        previous = snapshots[1]["arms"]["left"]["gripper_t"]
+        for index in range(1, len(invalid) + 1):
+            left = snapshots[4 * index + 1]["arms"]["left"]
+            self.assertIsNone(left["gripper"])
+            self.assertEqual(left["gripper_t"], previous)
+        self.assertEqual(snapshots[-3]["arms"]["left"]["gripper"], 20)
+        self.assertGreater(snapshots[-3]["arms"]["left"]["gripper_t"], previous)
+
+    def test_failed_gripper_read_retains_value_and_time_and_uses_existing_backoff(self):
+        _, snapshots, waits, sessions = self.scripted_grippers([12, requests.Timeout("lost connection"), 18])
+        previous, failed = snapshots[1]["arms"]["left"], snapshots[5]["arms"]["left"]
+        self.assertEqual(failed["gripper"], 12)
+        self.assertEqual(failed["gripper_t"], previous["gripper_t"])
+        self.assertGreater(failed["t"], previous["t"])
+        self.assertEqual(waits[5], RobotTelemetry.ERROR_BACKOFF[0])
+        self.assertEqual(len(sessions), 2)
+        self.assertEqual(snapshots[9]["arms"]["left"]["gripper"], 18)
+        for session in sessions:
+            session.close.assert_called_once()
 
     def test_stops_and_frees_the_connection_when_nobody_watches(self):
         gateway = FakeGateway()

@@ -18,6 +18,7 @@ from pathlib import Path
 import threading
 import time
 from urllib.parse import urlsplit
+import uuid
 
 import requests
 
@@ -31,6 +32,7 @@ ENDPOINTS = {
     "job_left": "/robot/rws/status?arm=left", "job_right": "/robot/rws/status?arm=right",
 }
 RWS_KEYS = ("arms", "rapid", "gripper_left", "gripper_right", "job_left", "job_right")
+OVERVIEW_KEYS = ("health", "control", "queue", "camera")
 FIELDS = {
     "health": ("status", "version", "uptime_seconds", "security_mode", "robot_provider"),
     "control": ("active", "client_id", "priority", "acquired_at", "expires_at"),
@@ -139,12 +141,26 @@ def unavailable_snapshot(message="Gateway monitoring is not configured."):
             "read_only": True, "sections": {}, "events": [], "stale_after": 20, "sampled_at": utc_now()}
 
 
+def unavailable_pose(clock_id=None):
+    return {"source": "unavailable", "clock_id": clock_id,
+            "arms": {"left": None, "right": None}}
+
+
+def unavailable_scene(clock_id=None):
+    """A gateway observer has joints, but no worker's cup inventory or grid."""
+    return {"read_only": True, "scene_available": False,
+            "instance_id": clock_id, "pose_clock_id": clock_id,
+            "devices": {"active_id": None}, "device_epoch": None,
+            "inventory": None, "placement_grid": None, "motion": None}
+
+
 class GatewayObserver:
     STALE_AFTER = 20.0
     DEMAND_WINDOW = 12.0
     BACKOFF = 12.0  # Longer than a timed-out RWS request can remain in the gateway.
 
-    def __init__(self, url, token=None, *, interval=2.0, timeout=2.5, clock=time.monotonic):
+    def __init__(self, url, token=None, *, interval=2.0, timeout=2.5, clock=time.monotonic,
+                 telemetry_factory=None):
         self.url = normalize_url(url)
         self._token = token
         self.interval, self.timeout = interval, timeout
@@ -153,6 +169,11 @@ class GatewayObserver:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
+        self._pose_lock = threading.Lock()
+        self._pose_reader = None
+        self._pose_closed = False
+        self._telemetry_factory = telemetry_factory
+        self._clock_id = uuid.uuid4().hex
         self._demand_until = 0
         self._detail_until = 0
         self._retry_at = 0
@@ -170,8 +191,42 @@ class GatewayObserver:
     def close(self):
         self._stop.set()
         self._wake.set()
+        with self._pose_lock:
+            self._pose_closed = True
+            reader, self._pose_reader = self._pose_reader, None
+        if reader is not None:
+            reader.close()
         if self._thread is not None:
             self._thread.join(timeout=2 * self.timeout + 1)
+
+    def pose_snapshot(self):
+        """One demand-driven GET reader for this observer's gateway, not a worker.
+
+        RobotTelemetry serializes and paces joint/gripper reads, retains timestamps
+        across outages, and releases its connection when no viewer requests data.
+        It is constructed lazily, so opening the overview does not query joints.
+        """
+        with self._pose_lock:
+            if self._pose_closed:
+                return unavailable_pose(self._clock_id)
+            if self._pose_reader is None:
+                from robot_telemetry import RobotTelemetry
+                headers = {"X-Dev-Client": "diagnostics"}
+                if self._token:
+                    headers["Authorization"] = "Bearer " + self._token
+                factory = self._telemetry_factory or RobotTelemetry
+                self._pose_reader = factory(self.url, headers, clock=self._clock)
+            result = self._pose_reader.snapshot()
+        # Exception strings can include upstream addresses and credentials.
+        # Only the validated numeric readings and a fixed public error escape.
+        return {"source": "live", "clock_id": self._clock_id,
+                "arms": result["arms"], "now": result["now"],
+                "error": ("Robot pose unavailable; retained readings may be stale."
+                          if result.get("error") else None)}
+
+    def scene_snapshot(self):
+        # Identity only: a scene request must not start joint polling.
+        return unavailable_scene(self._clock_id)
 
     def snapshot(self, *, overview=False):
         now = self._clock()
@@ -182,6 +237,8 @@ class GatewayObserver:
             self._wake.set()
             sections = copy.deepcopy(self._sections)
             events = list(self._events)
+        if overview:
+            sections = {key: value for key, value in sections.items() if key in OVERVIEW_KEYS}
         for section in sections.values():
             observed = section.pop("_observed", None)
             section["age_seconds"] = max(0, now - observed) if observed is not None else None
@@ -325,9 +382,10 @@ def observer_from_options(args, *, mode):
 
 
 class DemoObserver:
-    """Explicit offline sample, including a simulated primary → Pi handover."""
+    """Explicit offline sample, cycling primary → Pi → Lynx control."""
     def __init__(self):
         self.started = time.monotonic()
+        self._clock_id = uuid.uuid4().hex
 
     def start(self):
         pass
@@ -335,9 +393,21 @@ class DemoObserver:
     def close(self):
         pass
 
-    def snapshot(self):
+    def pose_snapshot(self):
+        # Match the documented YuMi home joints without importing a controller.
+        # This sample is never used as a fallback for a live gateway.
+        now = time.monotonic()
+        return {"source": "simulated", "clock_id": self._clock_id, "now": now,
+                "arms": {arm: {"joints": [0, -130, 30, 0, 40, 0], "arm_angle": angle,
+                               "gripper": None, "t": now}
+                         for arm, angle in (("left", 135), ("right", -135))}}
+
+    def scene_snapshot(self):
+        return unavailable_scene(self._clock_id)
+
+    def snapshot(self, *, overview=False):
         elapsed = time.monotonic() - self.started
-        role = "primary" if int(elapsed / 15) % 2 == 0 else "secondary"
+        role = ("primary", "secondary", "tertiary")[int(elapsed / 15) % 3]
         pose = {"x": 356.2, "y": 182.4, "z": 204.8, "q1": 0, "q2": 1, "q3": 0, "q4": 0,
                 "cf1": 0, "cf4": 0, "cf6": 0, "cfx": 0, "tool": "gripper", "wobj": "wobj0"}
         values = {
@@ -345,7 +415,7 @@ class DemoObserver:
                        "security_mode": "strict", "robot_provider": "rws",
                        "robot_controller": {"reachable": True, "controller_state": "motoron", "operation_mode": "AUTO", "rapid_execution_state": "running"},
                        "camera": {"connected": True, "ok": True, "provider": "realsense", "frame_age_seconds": 0.04, "max_frame_age_seconds": 2}},
-            "control": {"active": True, "client_id": role, "priority": 300 if role == "primary" else 200},
+            "control": {"active": True, "client_id": role, "priority": {"primary": 300, "secondary": 200, "tertiary": 100}[role]},
             "queue": {"state": "running", "owner": "primary", "length": 19, "step": 8,
                       "steps": [{"name": f"step_{i + 1}", "state": "done" if i < 8 else "running" if i == 8 else "pending", "arm": "left" if i < 7 else "right"} for i in range(19)]},
             "camera": {"connected": True, "sequence": 14600 + int(elapsed * 30), "rgb_available": True, "rgb_width": 1280, "rgb_height": 720,
@@ -359,9 +429,10 @@ class DemoObserver:
             "intrinsics": {"fx": 909.1, "fy": 909.4, "cx": 643.2, "cy": 361.8},
         }
         return {"status": "demo", "demo": True, "read_only": True, "gateway": "Offline sample · no gateway connection",
-                "message": "Simulated readings. The sample switches control between the primary computer and Pi every 15 seconds.",
+                "message": "Simulated readings. The sample cycles control between the primary computer, Pi and Lynx every 15 seconds.",
                 "sampled_at": utc_now(), "stale_after": 20,
                 "sections": {key: {"state": "ok", "data": public_data(key, value), "age_seconds": 0, "stale": False,
-                                   "updated_at": utc_now(), "elapsed_ms": 42, "http_status": 200} for key, value in values.items()},
+                                   "updated_at": utc_now(), "elapsed_ms": 42, "http_status": 200} for key, value in values.items()
+                             if not overview or key in OVERVIEW_KEYS},
                 "events": [{"at": utc_now(), "source": "control", "message": f"Simulated control holder: {role}"},
                            {"at": utc_now(), "source": "queue", "message": "Sample queue continues under its original owner"}]}

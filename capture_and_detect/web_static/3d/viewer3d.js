@@ -20,8 +20,8 @@ import { cupHolder } from "./cup_holding.js";
 const POSE_INTERVAL_MS = 100;
 const STALE_AFTER_S = 1.5;        // older readings are flagged on screen
 const MAX_GAP_S = 1.0;            // never interpolate across a longer gap
-const DELAY_LIMITS_S = [0.2, 1.2];// playback delay behind the newest reading
-const FINGER_SMOOTHING_PER_S = 10;
+const DELAY_LIMITS_S = [0.08, 0.6];// bound the display buffer, even if telemetry slows
+const PLAYBACK_HEADROOM_S = 0.03;
 // Gateway gripper position is the travel of EACH finger in mm (0 closed .. 25),
 // as handover_plan uses it: finger gap = closed gap + 2 * position.
 const FINGER_M_PER_MM = 0.001;
@@ -35,6 +35,10 @@ const WIDE_ASPECT = 1.1;
 
 const DEG = Math.PI / 180;
 const panel = document.getElementById("view-scene");
+const audience = panel?.dataset?.sceneTheme === "audience";
+const poseUrl = panel?.dataset?.poseUrl || "/api/robot-pose";
+const sceneUrl = audience ? "/api/observer/scene-state" : null;
+const cameraHome = CAMERA_HOME; // Frame the complete cell, including tray and placement cups.
 const host = document.getElementById("scene-canvas-host");
 const statusText = document.getElementById("scene-status");
 const statusBadge = document.getElementById("scene-badge");
@@ -50,13 +54,15 @@ const trayToggle = document.getElementById("scene-show-tray");
 let started = false;
 let renderer, scene, camera, controls, model, cupLayer, labelLayer, gridLayer, trayLayer, tableZ = 0;
 let running = false, poseTimer = null, lastFrame = 0;
+let sceneTimer = null, sceneAbort = null, sceneReceivedAt = null, sceneConnected = false;
+let sceneAvailable = false;
 let animationFrame = null;
 let pollGeneration = 0;
 let poseSource = "connecting", poseError = null;
-let playbackDelay = DELAY_LIMITS_S[0] + 0.15;
+let playbackDelay = DELAY_LIMITS_S[0];
 const clock = new ClockSync();
 const source = new PoseSource();
-const arms = {};   // arm -> { joints: [Object3D x7], track: JointTrack, shown, fingers: [...] }
+const arms = {};   // arm -> { joints, track, gripperTrack, shown, fingers }
 
 function setStatus(badge, text, tone) {
   for (const element of [statusBadge, overlayBadge]) {
@@ -166,11 +172,12 @@ async function loadModel() {
       const finger = meshFrom(buffer, manifest, part);
       seat.add(finger);
       mount.add(seat);
-      return { mesh: finger, axis: new Vector3(...axis), current: 0, target: 0 };
+      return { mesh: finger, axis: new Vector3(...axis), current: 0 };
     });
     parent.add(mount);
     arms[arm] = { root, mount, joints, fingers, gripCentre: gripper.cup_grip_centre_m,
-                  track: new JointTrack({ maxGap: MAX_GAP_S }), shown: false };
+                  track: new JointTrack({ maxGap: MAX_GAP_S }),
+                  gripperTrack: new JointTrack({ maxGap: MAX_GAP_S }), shown: false };
   }
   robot.visible = false;   // until the first reading: never show a made-up pose
   return { robot, manifest };
@@ -186,14 +193,16 @@ function chainAngles(reading) {
 
 function applyPose(dt) {
   if (!clock.ready) return;
-  // Play back MAX(2 readings) behind the newest one so there is always a
-  // reading ahead to move towards; adapt slowly to the actual reading rate.
-  const intervals = Object.values(arms).map((arm) => arm.track.interval()).filter((v) => v !== null);
-  const wanted = intervals.length ? Math.max(...intervals) * 1.8 + 0.04 : DELAY_LIMITS_S[1];
+  // One measured interval gives interpolation its next point. Buffering nearly
+  // two intervals added another ~0.4 s at the live reader's rate. Keep only a
+  // small delivery margin, and hold the last measured pose if data arrives late.
+  // Adapt slowly so changing the buffer cannot rewind the playback timeline.
+  const intervals = Object.values(arms).flatMap((arm) => [arm.track.interval(), arm.gripperTrack.interval()])
+    .filter((v) => v !== null);
+  const wanted = intervals.length ? Math.max(...intervals) + PLAYBACK_HEADROOM_S : DELAY_LIMITS_S[0];
   const target = Math.min(DELAY_LIMITS_S[1], Math.max(DELAY_LIMITS_S[0], wanted));
   playbackDelay += (target - playbackDelay) * Math.min(1, dt * 0.5);
   const renderTime = clock.serverTime(performance.now() / 1000) - playbackDelay;
-  const blend = Math.min(1, dt * FINGER_SMOOTHING_PER_S);
   for (const arm of Object.values(arms)) {
     const angles = arm.track.sample(renderTime);
     if (angles) {
@@ -201,9 +210,15 @@ function applyPose(dt) {
       arm.shown = true;
       arm.root.visible = true;
     }
-    for (const finger of arm.fingers) {
-      finger.current += (finger.target - finger.current) * (arm.shown && dt > 0 ? blend : 1);
-      finger.mesh.position.copy(finger.axis).multiplyScalar(finger.current);
+    // Grippers are measured separately from joints. Use their own sample
+    // timestamps on the same playback clock, rather than repeatedly chasing
+    // a stale opening stamped with a newer arm-joint reading.
+    const opening = arm.gripperTrack.sample(renderTime);
+    if (opening) {
+      for (const finger of arm.fingers) {
+        finger.current = opening[0];
+        finger.mesh.position.copy(finger.axis).multiplyScalar(finger.current);
+      }
     }
   }
   model.robot.visible = Object.values(arms).some((arm) => arm.shown);
@@ -216,11 +231,17 @@ function acceptPose(payload, receivedSeconds) {
   clock.observe(receivedSeconds, payload?.now);
   for (const [name, arm] of Object.entries(arms)) {
     const reading = payload?.arms?.[name];
-    if (!Array.isArray(reading?.joints) || reading.joints.length !== 6
-        || !reading.joints.every(Number.isFinite) || !Number.isFinite(reading.arm_angle)) continue;
-    arm.track.push(reading.t, chainAngles(reading));
-    if (typeof reading.gripper === "number") {
-      arm.fingers.forEach((finger) => { finger.target = reading.gripper * FINGER_M_PER_MM; });
+    if (!reading) continue;
+    if (Array.isArray(reading.joints) && reading.joints.length === 6
+        && reading.joints.every(Number.isFinite) && Number.isFinite(reading.arm_angle)) {
+      arm.track.push(reading.t, chainAngles(reading));
+    }
+    // Older device services lack gripper_t; retain their joint-time behavior
+    // only when the independent timestamp field is absent, never when invalid.
+    const gripperTime = Object.hasOwn(reading, "gripper_t") ? reading.gripper_t : reading.t;
+    if (Number.isFinite(reading.gripper) && reading.gripper >= 0 && reading.gripper <= 25
+        && Number.isFinite(gripperTime)) {
+      arm.gripperTrack.push(gripperTime, [reading.gripper * FINGER_M_PER_MM]);
     }
   }
 }
@@ -228,13 +249,14 @@ function acceptPose(payload, receivedSeconds) {
 function acceptScene(state) {
   if (source.scene(state)) {
     clock.offsets.length = 0;
-    playbackDelay = DELAY_LIMITS_S[0] + 0.15;
+    playbackDelay = DELAY_LIMITS_S[0];
     poseSource = "connecting";
     poseError = null;
     for (const arm of Object.values(arms)) {
       arm.track = new JointTrack({ maxGap: MAX_GAP_S });
+      arm.gripperTrack = new JointTrack({ maxGap: MAX_GAP_S });
       arm.shown = arm.root.visible = false;
-      arm.fingers.forEach((finger) => { finger.current = finger.target = 0; });
+      arm.fingers.forEach((finger) => { finger.current = 0; finger.mesh.position.set(0, 0, 0); });
     }
     model.robot.visible = false;
     for (const entry of cups.values()) disposeCup(entry);
@@ -248,18 +270,37 @@ function acceptScene(state) {
 }
 
 function describePose() {
+  if (audience && (!sceneConnected || sceneReceivedAt === null || performance.now() - sceneReceivedAt > 3000)) {
+    setStatus(sceneReceivedAt === null ? "CONNECTING" : "SCENE STALE", sceneReceivedAt === null
+      ? "Waiting for the 3D scene" : "Last received cups and tray · scene connection interrupted", sceneReceivedAt === null ? "info" : "warn");
+    return;
+  }
   if (poseSource === "simulated") {
-    setStatus("SIMULATED", "Demo mode: both arms shown at the home pose. No robot is connected.", "info");
+    setStatus("SIMULATED", audience ? "Demo pose · no robot connected"
+      : "Demo mode: both arms shown at the home pose. No robot is connected.", "info");
     return;
   }
   if (poseSource === "connecting") {
-    setStatus("CONNECTING", "Reading joint angles…", "info");
+    setStatus("CONNECTING", audience ? "Waiting for the robot pose" : "Reading joint angles…", "info");
     return;
   }
   const now = clock.ready ? clock.serverTime(performance.now() / 1000) : null;
   const ages = Object.fromEntries(Object.entries(arms).map(([name, arm]) =>
     [name, arm.track.latest && now !== null ? now - arm.track.latest.t : Infinity]));
   const stale = Object.keys(ages).filter((name) => ages[name] > STALE_AFTER_S);
+  if (audience) {
+    if (poseSource !== "live" || stale.length === 2) {
+      const received = Object.values(arms).some((arm) => arm.track.latest);
+      setStatus("NO LIVE DATA", received ? "Last received pose · live data unavailable"
+        : "Waiting for robot telemetry · arms hidden", "warn");
+    } else if (stale.length === 1) {
+      setStatus("PARTIAL POSE", "One arm has no recent reading · last received pose shown", "warn");
+    } else {
+      setStatus(sceneAvailable ? "LIVE SCENE" : "LIVE POSE", sceneAvailable
+        ? "Robot, cups & handling" : "Robot pose only · cup data is not shared by this source", "ok");
+    }
+    return;
+  }
   const busy = poseError ? " The gateway did not answer; the view waits before asking again so it never competes with robot control." : "";
   if (stale.length === 2) {
     const newest = Math.min(ages.left, ages.right);
@@ -507,7 +548,7 @@ function renderTray(tray, tableZ) {
 async function pollPose(generation) {
   if (!running || generation !== pollGeneration) return;
   try {
-    const response = await fetch("/api/robot-pose", { cache: "no-store", credentials: "same-origin" });
+    const response = await fetch(poseUrl, { cache: "no-store", credentials: "same-origin" });
     if (response.ok) {
       const payload = await response.json();
       if (!running || generation !== pollGeneration) return;
@@ -516,6 +557,33 @@ async function pollPose(generation) {
   } catch { /* shown as stale below */ }
   describePose();
   if (running && generation === pollGeneration) poseTimer = setTimeout(() => pollPose(generation), POSE_INTERVAL_MS);
+}
+
+async function pollScene(generation) {
+  if (!sceneUrl || !running || generation !== pollGeneration) return;
+  const request = new AbortController();
+  sceneAbort = request;
+  const timeout = setTimeout(() => request.abort(), 4500);
+  try {
+    const response = await fetch(sceneUrl, { cache: "no-store", credentials: "same-origin", signal: request.signal });
+    if (!response.ok || response.redirected) throw new Error("Scene unavailable");
+    const state = await response.json();
+    if (state?.read_only !== true || typeof state.scene_available !== "boolean") throw new Error("Invalid scene");
+    if (!running || generation !== pollGeneration) return;
+    // Exactly the same renderer and clock pairing as the main 3D tab. Never
+    // combine a selected worker's cup transfers with an unrelated gateway clock.
+    acceptScene(state);
+    sceneAvailable = state.scene_available;
+    sceneReceivedAt = performance.now();
+    sceneConnected = true;
+  } catch (_) {
+    if (!running || generation !== pollGeneration) return;
+    sceneConnected = false;
+  } finally { clearTimeout(timeout); }
+  if (running && generation === pollGeneration) {
+    describePose();
+    sceneTimer = setTimeout(() => pollScene(generation), sceneConnected ? 500 : 1500);
+  }
 }
 
 // ------------------------------------------------------------- render ----
@@ -545,8 +613,8 @@ function frame(now) {
 }
 
 function resetView() {
-  camera.position.set(...CAMERA_HOME.position);
-  controls.target.set(...CAMERA_HOME.target);
+  camera.position.set(...cameraHome.position);
+  controls.target.set(...cameraHome.target);
   controls.update();
 }
 
@@ -555,12 +623,15 @@ function setRunning(visible) {
   running = visible;
   const generation = ++pollGeneration;
   clearTimeout(poseTimer);
+  clearTimeout(sceneTimer);
+  sceneAbort?.abort();
   if (animationFrame !== null) cancelAnimationFrame(animationFrame);
   animationFrame = null;
   if (running) {
     resize();
     lastFrame = 0;
     animationFrame = requestAnimationFrame(frame);
+    if (sceneUrl) { sceneConnected = false; pollScene(generation); }
     pollPose(generation);
   }
 }
@@ -582,11 +653,13 @@ async function start() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", "3D view of the YuMi robot, cups and placement locations");
+  canvas.setAttribute("aria-label", "3D view of the YuMi robot, cups, tray and placement locations");
   host.appendChild(canvas);
 
+  // The operator tab, observer and standalone display share one dark scene.
+  // Audience mode changes the data source and captions, not the presentation.
   scene = new Scene();
-  scene.background = new Color("#eef1ee");
+  scene.background = new Color("#10191c");
   camera = new PerspectiveCamera(BASE_FOV, 1, 0.01, 20);
   camera.up.set(0, 0, 1);
   controls = new OrbitControls(camera, canvas);
@@ -596,15 +669,18 @@ async function start() {
   controls.maxDistance = 4;
   resetView();
 
-  scene.add(new HemisphereLight("#ffffff", "#9a9f9b", 1.1));
-  scene.add(new AmbientLight("#ffffff", 0.25));
-  const sun = new DirectionalLight("#ffffff", 1.7);
+  scene.add(new HemisphereLight("#deedf1", "#354449", 1.6));
+  scene.add(new AmbientLight("#b9d1da", 0.5));
+  const sun = new DirectionalLight("#ffffff", 1.9);
   sun.position.set(1.2, -0.8, 2.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0.5, far: 5 });
   sun.shadow.bias = -0.0004;
   scene.add(sun);
+  const fill = new DirectionalLight("#b6dce5", 0.75);
+  fill.position.set(-1.5, 0.7, 1.5);
+  scene.add(fill);
 
   try {
     model = await loadModel();
@@ -617,10 +693,13 @@ async function start() {
     return;
   }
   tableZ = model.manifest.table_z;
-  const table = new Mesh(new PlaneGeometry(1.8, 1.6), new MeshStandardMaterial({ color: "#f7f7f4", roughness: 0.95 }));
+  const table = new Mesh(new PlaneGeometry(8, 8),
+    new MeshStandardMaterial({ color: "#10191c", roughness: 0.95 }));
   table.position.set(0.35, 0, tableZ);
   table.receiveShadow = true;
-  const grid = new GridHelper(1.6, 16, "#c9cec9", "#dde1dd");
+  const grid = new GridHelper(3.2, 32, "#314044", "#233136");
+  grid.material.transparent = true;
+  grid.material.opacity = 0.55;
   grid.rotation.x = Math.PI / 2;
   grid.position.set(0.35, 0, tableZ + 0.0005);
   cupLayer = new Group(); gridLayer = new Group(); labelLayer = new Group(); trayLayer = new Group();
@@ -644,7 +723,7 @@ function onVisibility() {
 if (panel && host) {
   // Use the same accepted /api/state snapshots as the rest of the dashboard.
   window.addEventListener("assistant-state", (event) => {
-    if (running && cupLayer) acceptScene(event.detail);
+    if (!audience && running && cupLayer) acceptScene(event.detail);
   });
   fullButton?.addEventListener("click", () => (isFullScreen() ? exitFullScreen() : enterFullScreen()));
   exitFullButton?.addEventListener("click", exitFullScreen);

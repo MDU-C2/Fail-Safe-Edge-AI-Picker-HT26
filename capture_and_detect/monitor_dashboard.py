@@ -16,7 +16,6 @@ import uuid
 import requests
 
 from gateway_observer import DemoObserver, GatewayObserver, diagnostics_token, utc_now
-from robot_telemetry import RobotTelemetry
 
 ROLE_NAMES = {"primary": "Primary computer", "secondary": "Raspberry Pi", "tertiary": "Lynx"}
 ROLE_IDS = {"primary": "cloud", "secondary": "pi", "tertiary": "lynx"}
@@ -150,7 +149,6 @@ class MonitorController:
         self.instance = uuid.uuid4().hex
         self.csrf = secrets.token_urlsafe(32)
         self.camera = CameraReader(observer.url, headers) if not demo else None
-        self.telemetry = RobotTelemetry(observer.url, headers) if not demo else None
 
     def start(self):
         pass
@@ -158,11 +156,9 @@ class MonitorController:
     def close(self):
         if self.camera:
             self.camera.close()
-        if self.telemetry:
-            self.telemetry.close()
 
     def observation(self):
-        return self.observer.snapshot() if self.demo else self.observer.snapshot(overview=True)
+        return self.observer.snapshot(overview=True)
 
     def active_device(self):
         observation = self.observation()
@@ -231,15 +227,9 @@ class MonitorController:
         return self.camera.image(capture_id) if self.camera else None
 
     def robot_pose(self):
-        if self.demo:
-            from robot_client import RobotClient
-            return {"source": "simulated", "clock_id": self.instance, "now": time.monotonic(),
-                    "arms": {arm: {"joints": list(RobotClient.HOME_JOINTS), "arm_angle": RobotClient.HOME_ARM_ANGLES[arm],
-                                   "gripper": 10, "t": time.monotonic()} for arm in ("left", "right")}}
-        result = self.telemetry.snapshot()
-        # Transport exception text can contain URLs or headers. Never publish it.
-        result["error"] = "Robot pose unavailable; retained readings may be stale." if result.get("error") else None
-        return {"source": "live", "clock_id": self.instance, **result}
+        # The full monitor's 3D tab and audience view share one paced reader.
+        # Its app lifespan closes the observer, including this telemetry.
+        return {**self.observer.pose_snapshot(), "clock_id": self.instance}
 
 
 def run_monitor(args, parser):
