@@ -2,11 +2,11 @@
 
 1. Clear a finished/failed/cancelled gateway queue (DELETE /robot/rws/queue, with the lease).
    A queue that is still running is refused: press Stop first.
-2. gatewayctl.py rapid reset -y (SharedVars reset + restart), with the web app's own token.
+2. gatewayctl.py reset-home -y (SharedVars reset + restart), with the web app's own token.
 3. Left arm: straight up to HOME_UP_Z (600), then sideways to Y = LEFT_HOME_Y (400),
    away from the right arm (the same path as after a pick), then home.
 4. Right arm home, both grippers closed.
-(gatewayctl reset-home would send both arms straight home, so its steps are run one by one.)
+The reset and all movements hold one continuously renewed control lease.
 
 The arms MOVE in steps 3-4. Needs AUTO mode and a token with robot.program (admin).
 The caller then acknowledges the web app's own recovery and asks for a new scan.
@@ -22,7 +22,9 @@ import requests
 from handover_plan import HOME_SPEED, HOME_UP_Z, LEFT_HOME_Y
 
 GATEWAYCTL = Path(__file__).resolve().parent.parent / "gateway" / "scripts" / "gatewayctl.py"
-RESET_TIMEOUT_S = 180
+# The former seven subprocesses each had 180 seconds. Keep that aggregate
+# budget: each gateway operation is bounded inside the single lease holder.
+RESET_TIMEOUT_S = 7 * 180
 HTTP_TIMEOUT_S = 10
 
 
@@ -61,16 +63,6 @@ def clear_queue(api, headers, *, http=requests):
     return state
 
 
-def left_pose(api, headers, *, http=requests):
-    """Read-only: the left arm's tool0 position in wobj0."""
-    pose = http.get(api + "/robot/arms/left/pose", params={"tool": "tool0", "wobj": "wobj0"},
-                    headers=headers, timeout=HTTP_TIMEOUT_S)
-    if pose.status_code != 200:
-        raise ResetError(f"Could not read the left arm position: HTTP {pose.status_code} {_detail(pose)}")
-    body = pose.json()
-    return float(body["x"]), float(body["y"]), float(body["z"])
-
-
 def _hint(output):
     if "403" in output and "robot.program" in output:
         return " (the web app's GATEWAY_TOKEN needs the admin token)"
@@ -98,16 +90,7 @@ def reset_and_home(api, headers, *, http=requests, run=subprocess.run, script=GA
             last = output.splitlines()[-1] if output else f"exit code {done.returncode}"
             raise ResetError(f"Reset & home stopped at '{label}': {last}{_hint(output)}")
 
-    ctl("RAPID reset", "rapid", "reset", "-y")
-    x, y, z = left_pose(api, headers, http=http)
-    speed = str(min(HOME_SPEED, 100))
-    if z < HOME_UP_Z:
-        ctl("left arm up", "move", "--arm", "left", "--z", str(HOME_UP_Z), "--speed", speed)
-    if y < LEFT_HOME_Y:
-        ctl("left arm sideways", "move", "--arm", "left", "--y", str(LEFT_HOME_Y), "--speed", speed)
-    ctl("left arm home", "home", "--arm", "left", "--speed", str(HOME_SPEED))
-    ctl("right arm home", "home", "--arm", "right", "--speed", str(HOME_SPEED))
-    ctl("left gripper close", "grip", "--arm", "left")
-    ctl("right gripper close", "grip", "--arm", "right")
+    ctl("reset and home", "reset-home", "-y", "--speed", str(HOME_SPEED),
+        "--left-clearance-z", str(HOME_UP_Z), "--left-clearance-y", str(LEFT_HOME_Y))
     cleared = "" if old_queue in ("idle", "none") else f"Cleared the {old_queue} gateway queue. "
     return cleared + "RAPID reset, left arm up and sideways then home, right arm home, both grippers closed."

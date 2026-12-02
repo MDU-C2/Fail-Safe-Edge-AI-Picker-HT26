@@ -21,7 +21,7 @@ def test_legacy_offsets_cannot_change_poses_speeds_blends_or_dependencies(offset
     assert plan(handover_offset=offset, speed=speed) == plan(speed=speed)
     bodies = {job["name"]: job["body"] for job in plan(handover_offset=offset, speed=speed)}
     below, take = bodies["right_take"]["points"]
-    assert tuple(below[axis] for axis in "xyz") == (320, -115, 281)
+    assert tuple(below[axis] for axis in "xyz") == (320, -115, 291)
     assert tuple(take[axis] for axis in "xyz") == (320, -115, 326)
     assert bodies["right_take"]["speed"] == speed
     assert below["speed"] == min(speed, 150)

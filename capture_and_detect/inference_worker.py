@@ -20,7 +20,7 @@ from pathlib import Path
 from inference_protocol import (InferenceError, InferenceTimeout, KEEP_CLASSES,
                                 MAX_REQUEST_BYTES, ProtocolError, decode_request,
                                 load_json, make_response, make_settings,
-                                model_sha256, validate_settings)
+                                model_sha256, ncnn_model_info, validate_settings)
 
 
 class ModelRunner:
@@ -30,6 +30,9 @@ class ModelRunner:
         validate_settings(settings)
         path = Path(model_path).resolve()
         self.model_hash = model_sha256(path)  # Missing files never become download requests.
+        self.ncnn_info = ncnn_model_info(path) if path.is_dir() else None
+        if self.ncnn_info is not None and settings["imgsz"] != self.ncnn_info["input_size"]:
+            raise InferenceError("Inference image size must match the fixed NCNN export")
         self.settings = dict(settings)
         os.environ["YOLO_AUTOINSTALL"] = "false"
         os.environ["OMP_NUM_THREADS"] = str(threads)
@@ -42,15 +45,46 @@ class ModelRunner:
         self.model = YOLO(str(path), task="segment")
         if model_sha256(path) != self.model_hash:
             raise InferenceError("Segmentation weights changed while loading")
-        names = self.model.names
+        self._ncnn_predictor = None
+        names = dict(enumerate(self.ncnn_info["names"])) if self.ncnn_info else self.model.names
         if not isinstance(names, dict) or not set(KEEP_CLASSES).issubset(set(names.values())):
             raise InferenceError("Segmentation weights do not contain the required cup classes")
+        if self.ncnn_info is not None:
+            # Exported-model names can load a temporary predictor. Initialize
+            # the real predictor through predict() instead, and bound its NCNN
+            # CPU pool before warmup or any inference. Keep hardware-aware
+            # precision choices unchanged; FP16 here identifies stored weights.
+            class NCNNPredictor(self.model._smart_load("predictor")):
+                def setup_model(predictor, *args, **kwargs):
+                    super().setup_model(*args, **kwargs)
+                    backend = predictor.model
+                    net = getattr(backend, "net", None)
+                    if net is None:
+                        net = getattr(getattr(backend, "backend", None), "net", None)
+                    if net is None:
+                        raise InferenceError("Ultralytics did not load the requested NCNN backend")
+                    if net.opt.num_threads != threads:
+                        # NCNN builds some kernels for the load-time thread
+                        # count. Setting opt afterwards alone does not bound
+                        # those kernels, so rebuild before any prediction.
+                        net.clear()
+                        net.opt.num_threads = threads
+                        if (net.load_param(str(path / "model.ncnn.param")) != 0
+                                or net.load_model(str(path / "model.ncnn.bin")) != 0):
+                            raise InferenceError("NCNN model could not load with the requested CPU thread limit")
+            self._ncnn_predictor = NCNNPredictor
         self.classes = [index for index, name in names.items() if name in KEEP_CLASSES]
         self._predict_image(np.zeros((settings["imgsz"], settings["imgsz"], 3), dtype=np.uint8))
+        if self.ncnn_info is not None and self.model.names != names:
+            raise InferenceError("Loaded NCNN classes differ from the validated bundle")
+        if model_sha256(path) != self.model_hash:
+            raise InferenceError("Segmentation weights changed while starting inference")
 
     def _predict_image(self, image):
         options = {key: value for key, value in self.settings.items()
                    if key not in ("classes", "input_format")}
+        if self._ncnn_predictor is not None:
+            options["predictor"] = self._ncnn_predictor
         return self.model.predict(image, classes=self.classes, verbose=False, **options)[0]
 
     def predict(self, request):

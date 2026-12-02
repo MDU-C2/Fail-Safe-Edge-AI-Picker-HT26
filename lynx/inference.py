@@ -13,7 +13,6 @@ import cv2
 import numpy as np
 
 from picker_workflow import Detector, KEEP_CLASSES, mark_cup_bases
-from picker_depth import EDGE_PX
 
 
 from .native_transport import InferenceError, WorkerTransport, _integer
@@ -97,13 +96,9 @@ class LynxDetector:
             mask = np.frombuffer(masks, dtype=np.uint8, count=w*h, offset=item["mask_offset"]).reshape(h, w).astype(bool)
             if not mask.any():
                 continue
-            # Include the erosion halo so a crop boundary cannot look like a
-            # foreground mask edge. Clip only at the real image boundary, where
-            # OpenCV must retain the same border behavior as the full image.
-            x0, y0 = max(0, x - EDGE_PX), max(0, y - EDGE_PX)
-            x1, y1 = min(depth.shape[1], x + w + EDGE_PX), min(depth.shape[0], y + h + EDGE_PX)
-            padded_mask = np.zeros((y1 - y0, x1 - x0), dtype=bool)
-            padded_mask[y-y0:y-y0+h, x-x0:x-x0+w] = mask
+            # Central-mask depth uses the foreground bounding box, so cropping
+            # to the encoded mask preserves the full-frame sampling region.
+            x0, y0, x1, y1 = x, y, x + w, y + h
             # Depth samples remain read-only views of the retained raw frames;
             # the newest raw depth is still used for placement and saved images.
             cropped = SimpleNamespace(
@@ -111,7 +106,7 @@ class LynxDetector:
                 K={**self.K, "cx": self.K["cx"] - x0, "cy": self.K["cy"] - y0},
                 _depth_samples=tuple(sample[y0:y1, x0:x1]
                                      for sample in getattr(self, "_depth_samples", ())))
-            obj = Detector.describe(cropped, name, item["score"], padded_mask, depth[y0:y1, x0:x1])
+            obj = Detector.describe(cropped, name, item["score"], mask, depth[y0:y1, x0:x1])
             # The encoded mask may be cropped again around its nonzero pixels.
             # Retain that inner offset when mapping it into the full camera frame.
             origin = obj["segmentation"]["origin"]

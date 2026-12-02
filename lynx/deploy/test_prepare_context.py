@@ -25,6 +25,7 @@ class ContextTests(unittest.TestCase):
             "gateway/camera/service.py": "pass\n", "gateway/tests/test_camera.py": "pass\n",
             "capture_and_detect/web_app.py": "pass\n", "capture_and_detect/test_web.py": "pass\n",
             "capture_and_detect/placing_grid.json": "live-state", "capture_and_detect/best.pt": "weights",
+            "capture_and_detect/tray.json": '{"corners": [[1, 2]], "pin_rows": [{"pins": [[3, 4]]}]}',
             "capture_and_detect/web_static/index.html": "<!doctype html>",
             "capture_and_detect/web_static/secret.json": "private",
             "capture_and_detect/web_static/3d/secret.json": "private",
@@ -51,7 +52,7 @@ class ContextTests(unittest.TestCase):
             "lynx/gateway-token": "private-token",
         }
         self.cli_control = {
-            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order",
+            "camera_client", "cup_commands", "cup_inventory", "handover_plan", "pick_order", "tray",
             "placing_grid", "recovery_journal", "robot_client", "robot_controls",
             "controller_status", "gateway_capabilities", "terminal_controller",
             "terminal_commands", "operator_commands", "language_commands", "local_llm",
@@ -84,6 +85,9 @@ class ContextTests(unittest.TestCase):
         self.assertIn("app/gateway/camera/service.py", files)
         self.assertIn("app/capture_and_detect/picker_workflow.py", files)
         self.assertIn("app/capture_and_detect/picker_depth.py", files)
+        self.assertIn("app/capture_and_detect/tray.py", files)
+        self.assertEqual((output / "app/capture_and_detect/tray.json").read_bytes(),
+                         (self.repo / "capture_and_detect/tray.json").read_bytes())
         self.assertIn("model/manifest.json", files)
         self.assertEqual({name for name in files if "/web_static/3d/" in name},
                          {"app/capture_and_detect/web_static/3d/" + name
@@ -120,6 +124,7 @@ class ContextTests(unittest.TestCase):
         files = prepare_context.stage(self.repo, self.model, output, profile="cli")
         app_files = {name for name in files if name.startswith("app/")}
         expected = {"app/capture_and_detect/" + name + ".py" for name in self.cli_control}
+        expected.add("app/capture_and_detect/tray.json")
         expected.update("app/lynx/" + name + ".py" for name in self.cli_runtime)
         self.assertEqual(app_files, expected)
         for staged, source in (("Dockerfile", "Dockerfile.cli"),
@@ -148,6 +153,14 @@ class ContextTests(unittest.TestCase):
         source.symlink_to(self.repo / "gateway/.env")
         with self.assertRaisesRegex(ValueError, "regular source file"):
             prepare_context.stage(self.repo, self.model, self.root / "context", profile="cli")
+
+    def test_both_profiles_refuse_symlinked_tray_geometry(self):
+        source = self.repo / "capture_and_detect/tray.json"
+        source.unlink()
+        source.symlink_to(self.repo / "gateway/.env")
+        for profile in ("cli", "combined"):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "regular source file"):
+                prepare_context.stage(self.repo, self.model, self.root / ("context-" + profile), profile=profile)
 
     def test_unknown_profile_is_rejected_before_creating_context(self):
         output = self.root / "context"

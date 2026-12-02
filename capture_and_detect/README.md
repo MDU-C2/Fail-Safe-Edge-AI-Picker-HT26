@@ -506,7 +506,7 @@ actually hold a cup. This workflow has no independent grasp or placement sensor.
 
 ### Fixed receiving pose
 
-The right arm uses the established receiving position `(330, -115, 316)` mm.
+The right arm uses the established receiving position `(320, -115, 326)` mm.
 Receiving-alignment controls have been removed. Legacy saved offset triples are
 accepted during loading but normalized to zero; they cannot alter the motion.
 
@@ -1015,7 +1015,7 @@ Fixed poses are already flange positions; no camera offset is added to them:
 | Left ready | 400, 100, 450 |
 | Left handover / lifted clear | 350, -100, 655 / 690 |
 | Right via | 300, -300, 250 |
-| Right beside / below / take | 330, -235, 281 / 330, -115, 281 / 330, -115, 316 |
+| Right beside / below / take | 320, -235, 291 / 320, -115, 291 / 320, -115, 326 |
 | Right placement | Selected grid location X, Y, Z |
 | Right above placement | Same X/Y, placement Z + 80 |
 | Right halfway turn | Midpoint of right-below and right-above-placement |
@@ -1541,6 +1541,27 @@ preloaded Pi fallback, accepted-provider dashboard and durable event history,
 matching-model setup, dry-run disconnection experiment, and original gateway
 lease behavior. The coordinator and authoritative robot state
 stay on the Pi throughout switching and recovery; Lynx is not needed.
+
+The separate three-device picking workflow can use different models on each
+device. For the November 30 ModelsExtended exports, use the
+`best_fp16_ncnn_model` directory on Pi and `best_int8_ncnn_model` on Lynx;
+Mac can retain `bestExtended.pt`. These are 640-pixel segmentation exports with
+classes in this order: `CUP`, `CUP BASE`, `CUP HANDLE`, `TRAY`.
+
+Prepare each NCNN export with `python -m lynx.prepare_model`, its actual
+`--precision fp16` or `--precision int8`, `--input-size 640`, and a classes file
+in that order. Keep `model.ncnn.param`, `model.ncnn.bin`, `metadata.yaml` and the
+generated `manifest.json` together. Pi's `--model` / `--inference-model` accepts
+this validated directory; its name must end in `_ncnn_model`. The Pi environment
+also needs the `ncnn` Python package. Model loading is local and never installs
+or downloads missing dependencies automatically. The configured thread limit
+applies to NCNN as well as PyTorch.
+
+The bundle checksum covers all four files, and startup verifies their hashes,
+class order, input shape and precision before accepting inference. Precision
+describes the exported weights; arithmetic follows the runtime and CPU's
+capabilities. This differs from the stateless Mac/Pi inference fallback above,
+which deliberately requires identical model identities on both providers.
 
 ## Windows checkout: table-reference checksum mismatch
 

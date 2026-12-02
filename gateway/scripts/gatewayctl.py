@@ -785,32 +785,8 @@ def command_rapid(
         return 0
 
     if action == "reset":
-        values = declared_values(SHARED_VARS)
-
-        rapid = rapid_status(gateway)
-
-        #
-        # The variables are shared by the tasks that declare them,
-        # so one task with SharedVars loaded is enough.
-        #
-        task = next(
-            (task for task in task_names(rapid) if "SharedVars" in loaded_modules(rapid, task)),
-            None,
-        )
-
-        if task is None:
-            raise GatewayError("SharedVars is not loaded in any task (rapid upload first)")
-
         with gateway.control():
-            rapid = gateway.post(
-                "/robot/rapid/reset",
-                needs="program",
-                json={"task": task, "variables": values, "start": not args.no_start},
-                timeout=RAPID_TIMEOUT_SECONDS,
-            ).json()
-
-        print(f"{len(values)} variables of SharedVars back to their declared values (in {task})")
-        print(f"RAPID {rapid['execution_state']}")
+            reset_rapid(gateway, start=not args.no_start)
 
         return 0
 
@@ -901,17 +877,58 @@ def command_rapid(
     raise AssertionError(action)
 
 
+def reset_rapid(gateway: Gateway, *, start: bool = True) -> None:
+    """Reset SharedVars while the caller holds the control lease."""
+    values = declared_values(SHARED_VARS)
+    rapid = rapid_status(gateway)
+    task = next(
+        (task for task in task_names(rapid) if "SharedVars" in loaded_modules(rapid, task)),
+        None,
+    )
+    if task is None:
+        raise GatewayError("SharedVars is not loaded in any task (rapid upload first)")
+    rapid = gateway.post(
+        "/robot/rapid/reset", needs="program",
+        json={"task": task, "variables": values, "start": start},
+        timeout=RAPID_TIMEOUT_SECONDS,
+    ).json()
+    print(f"{len(values)} variables of SharedVars back to their declared values (in {task})")
+    print(f"RAPID {rapid['execution_state']}")
+
+
 def command_reset_home(
     gateway: Gateway,
     args: argparse.Namespace,
 ) -> int:
-    """RAPID reset, both arms home, both grippers closed."""
-
-    confirm(gateway, "Reset RAPID, then send both arms straight home and close the grippers", args.yes)
-
-    command_rapid(gateway, argparse.Namespace(action="reset", no_start=False))
+    """Reset and home under one continuously renewed lease, including clearance moves."""
+    clearance_z = getattr(args, "left_clearance_z", None)
+    clearance_y = getattr(args, "left_clearance_y", None)
+    if (clearance_z is None) != (clearance_y is None):
+        raise GatewayError("Give both --left-clearance-z and --left-clearance-y")
+    for value in (args.speed, clearance_z, clearance_y):
+        if value is not None and not math.isfinite(value):
+            raise GatewayError("Reset & home coordinates and speed must be finite")
+    if args.speed <= 0:
+        raise GatewayError("Home speed must be positive")
+    path = "lift the left arm, move it sideways, then home both arms" if clearance_z is not None else "send both arms straight home"
+    confirm(gateway, f"Reset RAPID, then {path} and close the grippers", args.yes)
 
     with gateway.control():
+        reset_rapid(gateway)
+        if clearance_z is not None:
+            pose = get_pose(gateway, "left")
+            try:
+                position = {axis: float(pose[axis]) for axis in "xyz"}
+                if not all(math.isfinite(value) for value in position.values()):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                raise GatewayError("Stopped: invalid left arm position; no home moves sent") from None
+            for axis, target, label in (("z", clearance_z, "up"), ("y", clearance_y, "sideways")):
+                if position[axis] < target:
+                    position[axis] = target
+                    body = {**position, "arm": "left", "speed": min(args.speed, 100), "wait": True}
+                    if run_job(gateway, "/robot/rws/move", body)["message"] != "DONE":
+                        raise GatewayError(f"Stopped: left arm did not move {label}")
         for arm in ARMS:
             if run_job(gateway, "/robot/rws/home", {"arm": arm, "speed": args.speed})["message"] != "DONE":
                 raise GatewayError(f"Stopped: the {arm} arm did not get home")
@@ -1379,6 +1396,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     reset_home = commands.add_parser("reset-home", help="RAPID reset, both arms home, both grippers closed (admin)")
     reset_home.add_argument("--speed", type=float, default=200, help="Home speed in mm/s (default 200)")
+    reset_home.add_argument("--left-clearance-z", type=float, help="Before homing, raise the left arm to at least this Z (mm)")
+    reset_home.add_argument("--left-clearance-y", type=float, help="After raising, move left to at least this Y (mm); requires --left-clearance-z")
 
     rapid = commands.add_parser("rapid", help="The RAPID program (status, start, stop, upload, reset, ...)")
     actions = rapid.add_subparsers(dest="action", required=True, metavar="ACTION")

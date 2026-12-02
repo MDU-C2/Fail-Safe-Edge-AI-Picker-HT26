@@ -61,13 +61,94 @@ def validate_settings(settings):
 
 def model_sha256(path):
     path = Path(path)
+    if path.is_dir():
+        return ncnn_model_info(path)["sha256"]
     if not path.is_file():
-        raise InferenceError("Segmentation weights must be an existing local file")
+        raise InferenceError("Segmentation weights must be an existing local file or validated NCNN directory")
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def ncnn_model_info(path):
+    """Validate and identify an NCNN export without importing an ML runtime.
+
+    The bundle identity binds graph, weights, class/preprocessing metadata and
+    manifest bytes, independently of its installation path. Ultralytics selects
+    this backend by the directory suffix and loads its sole .param/.bin pair.
+    """
+    path = Path(path)
+    if path.is_symlink() or not path.is_dir() or not path.name.endswith("_ncnn_model"):
+        raise InferenceError("NCNN model must be a regular directory ending in _ncnn_model")
+    limits = {"model.ncnn.param": 2 * 1024 * 1024, "model.ncnn.bin": 128 * 1024 * 1024,
+              "metadata.yaml": 64 * 1024, "manifest.json": 64 * 1024}
+    contents, hashes = {}, {}
+    try:
+        if ({p.name for p in path.glob("*.param")} != {"model.ncnn.param"}
+                or {p.name for p in path.glob("*.bin")} != {"model.ncnn.bin"}):
+            raise InferenceError("NCNN model directory must contain exactly one graph and weight pair")
+        for name, limit in limits.items():
+            file = path / name
+            if file.is_symlink() or not file.is_file() or not 0 < file.stat().st_size <= limit:
+                raise InferenceError("NCNN model has a missing, linked or oversized bundle file")
+            digest = hashlib.sha256()
+            with file.open("rb") as handle:
+                total = 0
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    total += len(chunk)
+                    if total > limit:
+                        raise InferenceError("NCNN model bundle file exceeds its limit")
+                    digest.update(chunk)
+                    if name != "model.ncnn.bin":
+                        contents.setdefault(name, bytearray()).extend(chunk)
+                    elif "weight_tag" not in contents:
+                        contents["weight_tag"] = int.from_bytes(chunk[:4], "little")
+            hashes[name] = digest.hexdigest()
+        manifest = load_json(bytes(contents["manifest.json"]), limits["manifest.json"])
+        size, names, precision = manifest.get("input_size"), manifest.get("names"), manifest.get("precision")
+        if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1 or type(size) is not int or size not in (320, 640):
+            raise InferenceError("NCNN manifest needs schema_version 1 and input_size 320 or 640")
+        if (not isinstance(names, list) or not 3 <= len(names) <= 4
+                or any(not isinstance(name, str) or not name for name in names)
+                or len(set(names)) != len(names) or not set(KEEP_CLASSES).issubset(names)
+                or not set(names).issubset((*KEEP_CLASSES, "TRAY"))):
+            raise InferenceError("NCNN classes must contain CUP, CUP BASE, CUP HANDLE and optional TRAY")
+        tags = {"fp32": 0, "fp16": 0x01306B47, "int8": 0x000D4B38}
+        if precision not in tags or contents["weight_tag"] != tags[precision]:
+            raise InferenceError("NCNN weight storage does not match the manifest precision")
+        declared = manifest.get("sha256")
+        if not isinstance(declared, dict) or any(declared.get(name) != hashes[name]
+                                                for name in ("model.ncnn.param", "model.ncnn.bin")):
+            raise InferenceError("NCNN model checksum mismatch")
+        graph = bytes(contents["model.ncnn.param"]).decode("utf-8")
+        anchors = sum((size // stride) ** 2 for stride in (8, 16, 32))
+        if (not graph.startswith("7767517\n") or not {"in0", "out0", "out1"}.issubset(graph.split())
+                or not any(line.startswith("Reshape") and f"0={anchors}" in line.split()
+                           for line in graph.splitlines())):
+            raise InferenceError("NCNN graph must match its segmentation input size and in0/out0/out1 tensors")
+        import yaml
+        try:
+            metadata = yaml.safe_load(bytes(contents["metadata.yaml"]))
+        except yaml.YAMLError as error:
+            raise InferenceError("NCNN model metadata is invalid YAML") from error
+        expected_names = dict(enumerate(names))
+        if (not isinstance(metadata, dict) or metadata.get("task") != "segment"
+                or metadata.get("imgsz") != [size, size] or metadata.get("names") != expected_names
+                or type(metadata.get("batch")) is not int or metadata["batch"] != 1
+                or metadata.get("channels", 3) != 3 or metadata.get("stride") != 32
+                or metadata.get("end2end", False) is not False):
+            raise InferenceError("NCNN metadata must match its manifest classes and fixed RGB segmentation input")
+    except (OSError, UnicodeError, ImportError) as error:
+        raise InferenceError("NCNN model bundle cannot be read or validated") from error
+    except ValueError as error:
+        if isinstance(error, InferenceError):
+            raise
+        raise InferenceError("NCNN model bundle metadata is invalid") from error
+    identity = hashlib.sha256(b"picker-ncnn-bundle-v1\0" + json_bytes(hashes, 4096)).hexdigest()
+    return {"sha256": identity, "input_size": size, "names": names, "precision": precision,
+            "files": hashes}
 
 
 def json_bytes(value, limit):

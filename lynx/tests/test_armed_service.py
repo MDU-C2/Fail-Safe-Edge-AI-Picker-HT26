@@ -13,7 +13,7 @@ import requests
 
 from lynx import armed_service as module, picker
 from failover_coordinator import (CoordinatorStore, RECOVERY_CAPABILITY, CONTINUOUS_CAPABILITY,
-                                  DEVICE_SPEED_CAPABILITY)
+                                  DEVICE_SPEED_CAPABILITY, ABANDONMENT_CAPABILITY)
 
 
 class Server:
@@ -73,7 +73,8 @@ def test_combined_startup_serves_coordinator_and_reuses_guarded_picker(rig, monk
         assert native.model == Path("/offline/model")
         assert servers[0].store.state("tertiary") == {
             "run": None, "workers": {}, "head": None,
-            "capabilities": [RECOVERY_CAPABILITY, CONTINUOUS_CAPABILITY, DEVICE_SPEED_CAPABILITY],
+            "capabilities": [RECOVERY_CAPABILITY, CONTINUOUS_CAPABILITY, DEVICE_SPEED_CAPABILITY,
+                             ABANDONMENT_CAPABILITY],
         }
         return 0
 

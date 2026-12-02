@@ -1,10 +1,12 @@
 """Keep V4 capture/detection and the terminal entry point separate from the UI.
 
 The terminal now shares the UI's smooth motion plan. These hashes pin the
-unchanged capture/detection and storage from vision_detection4 commit
+capture/detection and storage originating in vision_detection4 commit
 52f54791e08709ce8e44d1f39b5687085ba8af21. Separate hashes pin the batch-end
 Home added by upstream 81c1c0a and CLI camera-height/default-gateway changes
-from upstream eb14607. Depth sampling intentionally uses the central half of
+from upstream eb14607. Updated component hashes also retain the reviewed hand-eye
+depth correction, bestExtended model selection and dual-arm camera offset.
+Depth sampling intentionally uses the central half of
 each detection, covered by test_depth_core.py. Tests do not require git, Ultralytics, model
 weights, a gateway, or a robot.
 """
@@ -26,9 +28,9 @@ HERE = Path(__file__).resolve().parent
 V4_TERMINAL_COMPONENT_HASHES = {
     "load_token": "d4dc680e52d2e550aae214be0a69a8478c53684650e6f64e08a6212562e0b569",
     "frame_array": "7617ba1a2d9017c5f2cef9944eb920ec7eea24299b99b27a214a89dc2d7bc3ba",
-    "load_model": "f40438a58de53213ce3d30b18cdcdd3b0c1bf754e570e31b5611edcc8b77a392",
-    "Calibration": "cf3705d3e2774760140c5652582827edd5c828ffcac4b798eeb05fe25d469e07",
-    "Detector": "b9632be21471c992d5cc1545d9806111ef167396188e73447333215c13c9b956",
+    "load_model": "1492f7b1dde539f59d9581ad1d6af34e5144339988600180e19f7116361edcf4",
+    "Calibration": "8d89cbd09cab53877e901d10c5f15041521bb2b6dbd46da2f2c6ddfe0d11d6e7",
+    "Detector": "4d93c7087b48b151a07f36048a07e4f3c19d44457334ca286328135b82e544f4",
     "mm": "ab3f8eb0d67693e40814717929f09759e9421f6ad23776b2bdf29f80e0b5afeb",
     "mark_cup_bases": "3a2aae8162c08360b8e91c5196fd294a485fd591c121bf3b9a6f38feab3cfc80",
     "set_grip_rotation": "e71c3c8bdd7775388af0a3014a8e9e9da9de33b8d019f42fe6576686b7b158bf",
@@ -39,7 +41,7 @@ V4_TERMINAL_COMPONENT_HASHES = {
     "save_places": "a54c57c29133a97acafa8db9e8fe93a64c683bd7e9f8c9daa2ed989cec7c8229",
 }
 BATCH_HOME_PICKER_HASH = "d51d340ff27e7ffc0af2ae465ebb9adbda849a4a2d737793a30d9ae6ab97ab04"
-CAMERA_DEFAULT_CLI_HASH = "cb120da45ffdfb7d39a544d3b2a0f37b17dd8dd47926b8655df57e80c96fcff7"
+CAMERA_DEFAULT_CLI_HASH = "f8fe4e6bbe4e8360d220342edc265402d53d68d38e9e77d71127ec1cc8139dcc"
 
 
 def load_v4_terminal():
@@ -73,7 +75,7 @@ def base(confidence, x):
 
 
 class V4SourceParityTests(unittest.TestCase):
-    def test_capture_detection_and_storage_remain_original_v4(self):
+    def test_capture_detection_and_storage_match_reviewed_v4_components(self):
         source = (HERE / "capture_and_detect.py").read_text()
         components = {node.name: ast.get_source_segment(source, node)
                       for node in ast.parse(source).body

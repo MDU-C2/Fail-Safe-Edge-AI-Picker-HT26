@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -57,13 +56,25 @@ def test_state_preserves_grid_and_requires_first_use_recovery(tmp_path):
 
 @pytest.fixture
 def grid_reference_inputs(tmp_path):
-    """Use the committed, validated profile; never read the live grid records."""
-    repo = Path(__file__).resolve().parents[2]
+    """Use synthetic geometry; never depend on the selected deployment profile."""
+    intrinsics = {"width": 640, "height": 480, "fx": 600., "fy": 600., "cx": 320., "cy": 240.}
+    values = {"scale": 1., "R": [[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]],
+              "t": [0., 0., 1000.], "tag_offset": [0., 0., 0.], "intrinsics": intrinsics}
     calibration = tmp_path / "calibration.json"
-    calibration.write_bytes((repo / "calibration/calibration_grid.json").read_bytes())
+    calibration.write_text(json.dumps(values, indent=2) + "\n")
+    identity = {"calibration_sha256": hashlib.sha256(calibration.read_bytes()).hexdigest(),
+                "scale": values["scale"], "rotation": values["R"], "translation": values["t"],
+                "tag_offset_mm": values["tag_offset"], "intrinsics": intrinsics,
+                "locations": [{"id": 1, "x": 400., "y": -200., "z": 230.}],
+                "cell_size_mm": 80., "table_z_mm": 0.}
+    artifact = {"schema_version": 1, "kind": "placement_table_reference", "units": "mm",
+                "identity": identity, "plane_z_mm": [0., 0., 0.],
+                "source": {"capture": "synthetic_test_fixture", "depth_sha256": "a" * 64,
+                           "frame_sequences": [1, 2, 3]},
+                "fit": {"sample_count": 100, "bin_count": 100, "inlier_bin_count": 100,
+                        "rms_mm": 0., "max_cell_residual_p99_mm": 0.}}
     reference = tmp_path / "grid.table-reference.json"
-    reference.write_bytes((repo / "capture_and_detect/placing_grid_outside_tray.table-reference.json").read_bytes())
-    identity = json.loads(reference.read_text())["identity"]
+    reference.write_text(json.dumps(artifact, indent=2) + "\n")
     grid = tmp_path / "grid.json"
     locations = [dict(place, occupied=False) for place in identity["locations"]]
     locations[0].update(occupied=True, reserved=True, reservation_id="preserve-this-reservation")

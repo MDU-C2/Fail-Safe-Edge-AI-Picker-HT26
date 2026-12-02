@@ -16,17 +16,36 @@ from table_reference_contract import validate_reference
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CALIBRATION = ROOT / "calibration/calibration_grid.json"
-REFERENCE = ROOT / "capture_and_detect/placing_grid_outside_tray.table-reference.json"
+
+
+def profile_bytes():
+    """A synthetic valid pair, independent of the selected deployment profile."""
+    intrinsics = {"width": 640, "height": 480, "fx": 600., "fy": 600., "cx": 320., "cy": 240.}
+    values = {"scale": 1., "R": [[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]],
+              "t": [0., 0., 1000.], "tag_offset": [0., 0., 0.], "intrinsics": intrinsics}
+    raw = (json.dumps(values, indent=2) + "\n").encode()
+    reference = {"schema_version": 1, "kind": "placement_table_reference", "units": "mm",
+                 "identity": {"calibration_sha256": hashlib.sha256(raw).hexdigest(),
+                              "scale": values["scale"], "rotation": values["R"],
+                              "translation": values["t"], "tag_offset_mm": values["tag_offset"],
+                              "intrinsics": intrinsics,
+                              "locations": [{"id": 1, "x": 400., "y": -200., "z": 230.}],
+                              "cell_size_mm": 80., "table_z_mm": 0.},
+                 "plane_z_mm": [0., 0., 0.],
+                 "source": {"capture": "synthetic_test_fixture", "depth_sha256": "a" * 64,
+                            "frame_sequences": [1, 2, 3]},
+                 "fit": {"sample_count": 100, "bin_count": 100, "inlier_bin_count": 100,
+                         "rms_mm": 0., "max_cell_residual_p99_mm": 0.}}
+    return raw, (json.dumps(reference, indent=2) + "\n").encode()
 
 
 def files(tmp_path, *, crlf=True):
-    raw = CALIBRATION.read_bytes()
+    raw, reference_raw = profile_bytes()
     assert b"\r" not in raw
     calibration, reference = tmp_path / "calibration.json", tmp_path / "reference.json"
     calibration.write_bytes(raw.replace(b"\n", b"\r\n") if crlf else raw)
     # A Windows reference checkout may also be CRLF. It must remain untouched.
-    reference.write_bytes(REFERENCE.read_bytes().replace(b"\n", b"\r\n"))
+    reference.write_bytes(reference_raw.replace(b"\n", b"\r\n"))
     return calibration, reference, raw
 
 
@@ -89,8 +108,10 @@ def test_bad_reference_and_symlink_refuse_repair(tmp_path):
         repair_calibration(calibration, reference, apply=True)
     assert calibration.read_bytes() == before
     reference.unlink()
+    target = tmp_path / "real-reference.json"
+    target.write_bytes(profile_bytes()[1])
     try:
-        reference.symlink_to(REFERENCE)
+        reference.symlink_to(target)
     except OSError:
         pytest.skip("Symlink creation is unavailable for this test account")
     with pytest.raises(ValueError, match="regular JSON"):
@@ -155,13 +176,14 @@ def test_git_windows_checkout_preserves_both_reference_identities(tmp_path):
     paths = ["calibration/calibration_grid.json",
              "capture_and_detect/placing_grid_outside_tray.table-reference.json"]
     (repo / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+    contents = dict(zip(paths, profile_bytes()))
     for name in paths:
         target = repo / name
         target.parent.mkdir(exist_ok=True)
-        target.write_bytes((ROOT / name).read_bytes())
+        target.write_bytes(contents[name])
     command = [git, "-C", str(repo), "-c", "core.autocrlf=true", "-c", "core.safecrlf=false"]
     subprocess.run(command + ["add", ".gitattributes", *paths], check=True, capture_output=True)
     subprocess.run(command + ["checkout-index", "--all", "--prefix=" + checkout.as_posix() + "/"],
                    check=True, capture_output=True)
     for name in paths:
-        assert (checkout / name).read_bytes() == (ROOT / name).read_bytes()
+        assert (checkout / name).read_bytes() == contents[name]

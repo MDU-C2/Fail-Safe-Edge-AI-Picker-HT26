@@ -81,7 +81,7 @@ class LanguageCommandTests(unittest.TestCase):
         proposal = controller.propose("Move above cup one")
         response = controller.confirm(proposal["token"])
         self.assertEqual([(c["x"], c["y"], c["z"]) for c in robot.commands],
-                         [(400, 100, 450), (500, 100, 409)])
+                         [(400, 100, 450), (500, 100, 400)])
         self.assertEqual([call.args[0] for call in capture.call_args_list],
                          ["scan"])
         self.assertEqual(response["action"], "hover")
@@ -100,7 +100,7 @@ class LanguageCommandTests(unittest.TestCase):
         self.assertEqual(len(response["jobs"]), TRANSFER_JOB_COUNT)
         self.assertEqual(names[:2], ["right_open_start", "left_open"])
         self.assertLess(names.index("right_grip"), names.index("left_release"))
-        self.assertEqual(names[-1], "right_clear")
+        self.assertEqual(names[-1], "right_open_after_clear")
         self.assertFalse(any("home" in name for name in names))
         self.assertIn("clearance poses", proposal["message"])
         self.assertIn("Automatic home disabled", proposal["message"])

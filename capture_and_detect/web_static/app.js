@@ -1542,7 +1542,7 @@
   dom["reset-button"].addEventListener("click", () => {
     if (dom["reset-button"].disabled) return;
     // Each reset requires a new confirmation; a no-motion inspection cannot authorize homing.
-    if (window.confirm("Reset & home: clears the failed queue and all pending actions, resets RAPID and moves BOTH ARMS HOME. Area clear and no cup held?"))
+    if (window.confirm("Reset & home: clears the failed queue and all pending actions, resets RAPID, moves the left arm up and sideways as needed, then moves BOTH ARMS HOME and closes both grippers. Area clear and no cup held?"))
       post("/api/reset_home", { acknowledged: true }, true);
   });
   dom["recovery-button"].addEventListener("click", () => {

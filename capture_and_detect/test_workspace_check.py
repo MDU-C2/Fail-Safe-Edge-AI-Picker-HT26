@@ -275,14 +275,14 @@ def test_refresh_retains_only_unique_nearby_ids_and_uses_fresh_geometry():
 
 def test_refresh_far_move_addition_and_disappearance_rebuild_current_candidates():
     previous = observation([cup(4), cup(9, x=600, u=300)])
-    current = fresh([cup(1, x=700, u=500), cup(2, x=780, u=700)])
+    current = fresh([cup(1, x=660, u=500), cup(2, x=700, u=700)])
     result = refresh(previous, current)
     assert result["matched_cup_ids"] == []
     assert result["removed_cup_ids"] == [4, 9]
     assert result["added_cup_ids"] == [10, 11]
     assert result["next_cup_id"] == 12
     assert result["state"] == "refreshed"
-    assert [item["x"] for item in result["cups"]] == [700, 780]
+    assert [item["x"] for item in result["cups"]] == [660, 700]
     assert all(item["selectable"] for item in result["cups"])
 
 
@@ -401,7 +401,7 @@ def test_refresh_conflicting_fresh_targets_are_blocked_while_other_sources_conti
     if pair[1].get("cup_detection_id") == 8:
         pair = deepcopy(pair)
         pair[0]["cup_detection_id"] = 8
-    current = fresh(pair + [cup(3, x=750, u=700)])
+    current = fresh(pair + [cup(3, x=700, u=700)])
     result = refresh(observation([]), current)
     assert result["blocked_cup_ids"] == [1, 2]
     assert [item["selectable"] for item in result["cups"]] == [False, False, True]
@@ -419,7 +419,7 @@ def test_refresh_partial_nearby_fresh_detection_blocks_a_valid_neighbor():
 def test_refresh_touching_or_modestly_overlapping_boxes_are_not_duplicate_regions():
     current = fresh([cup(1, x=500, u=100, bbox_xyxy=[0, 0, 100, 100]),
                      cup(2, x=600, u=300, bbox_xyxy=[50, 0, 150, 100]),
-                     cup(3, x=750, u=700, bbox_xyxy=[150, 0, 250, 100])])
+                     cup(3, x=700, u=700, bbox_xyxy=[150, 0, 250, 100])])
     result = refresh(observation([]), current)
     assert result["blocked_cup_ids"] == []
     assert all(item["selectable"] for item in result["cups"])
