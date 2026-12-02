@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from camera_client import CameraError, NoNewCameraFrame
+from adaptive_depth import capture_initial_raw, capture_extra_raw, needs_more_depth
 from calibration_depth import depth_parameters
 from cup_inventory import (SelectionError, atomic_json, build_inventory,
                            finite_number, normalize_offset, save_inventory)
@@ -218,6 +219,25 @@ class CaptureService:
         self._check_identity()
         return rgb, depth, frame, result
 
+    def _observe_adaptive(self, config):
+        # Reject a stale binary before taking camera evidence. Manual scans
+        # retain their existing fixed burst and observation configuration.
+        self.worker.require_adaptive_depth()
+        self._check_identity()
+        rgb, depth, frame, samples = capture_initial_raw(self.camera)
+        if (frame.get("width"), frame.get("height")) != (self.K["width"], self.K["height"]):
+            raise CameraError("Image dimensions do not match the camera intrinsics.")
+        self._check_identity()
+        result = self.worker.observe(rgb, samples, config)
+        self._check_identity()
+        if needs_more_depth(result["objects"], locations=config["grid_snapshot"]["locations"],
+                            cell_size=config["cell_size_mm"], offset=self.calibration.offset):
+            extra = capture_extra_raw(self.camera, frame)
+            self._check_identity()
+            result = self.worker.extend_observation(result, extra, depth, config)
+            self._check_identity()
+        return rgb, depth, frame, result
+
     def _source_presence(self, objects, snapshot, assigned_slots):
         """Count source cups even when a missing base prevents picking.
 
@@ -247,11 +267,12 @@ class CaptureService:
         observations, sequences, model_results = [], [], []
         grid_scan = purpose in ("scan", "between_cups_grid")
         require_fresh = purpose in ("between_cups", "between_cups_grid")
-        count = self.scan_observations if grid_scan else 1
+        count = 1 if require_fresh else self.scan_observations if grid_scan else 1
         for index in range(count):
             if index:
                 del rgb, depth, result
-            rgb, depth, frame, result = self._observe(config, require_fresh=require_fresh)
+            rgb, depth, frame, result = (self._observe_adaptive(config) if require_fresh else
+                                          self._observe(config))
             observations.append(result["slots"])
             sequences.append(frame["sequence"])
             if len(sequences) > 1 and sequences[-1] <= sequences[-2]:

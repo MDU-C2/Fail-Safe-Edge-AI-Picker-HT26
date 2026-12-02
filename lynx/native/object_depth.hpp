@@ -21,4 +21,11 @@ nlohmann::json describe_objects(const nlohmann::json& detections,
                                const std::vector<cv::Mat>& depths,
                                const nlohmann::json& config);
 
+// Reuse the initial observation's exact masks and three logged depth medians.
+// Only two additional depth frames are needed; no model or RGB is involved.
+// Objects and mask work remain bounded by the same limits as describe_objects.
+nlohmann::json extend_object_depths(const nlohmann::json& previous,
+                                   const std::vector<cv::Mat>& depths,
+                                   const nlohmann::json& config);
+
 }  // namespace lynx

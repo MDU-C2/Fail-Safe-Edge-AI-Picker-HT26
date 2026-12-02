@@ -112,7 +112,7 @@ deadlines around startup, pipe writes and reads, and terminate the worker after
 a timeout or broken frame. Clean stdin EOF exits. No frame data is written to disk.
 
 After model validation and warmup, request ID zero carries a ready JSON object.
-The current worker advertises `version: "2.1.0"`, `protocol_version: 1` and
+The current worker advertises `version: "2.2.0"`, `protocol_version: 1` and
 `perception_version: 2`, together with `ready: true`, `ncnn_version`,
 `opencv_version`, `postprocess: "ultralytics-8.4.166-retina"`, `input_size`,
 `classes_count` and `max_detections`. The outer response framing remains version
@@ -121,6 +121,8 @@ must verify the advertised model dimensions, class count and detection limit.
 `depth_calibration_version: 1` declares support for optical depth correction.
 Nonidentity depth corrections are rejected by the Python owner when an older
 worker does not advertise that capability.
+`adaptive_depth_version: 1` declares the geometry-only `LNXD` continuation.
+The picker checks this capability before acquiring a between-cup observation.
 
 ## Binary IPC v2 perception extension — current picker
 
@@ -150,6 +152,22 @@ All depth samples must share the current aligned RGB geometry. The coordinator
 collects fresh matching pairs and checks advancing sequences; sequence and
 timestamp provenance remain coordinator-owned rather than part of the binary
 header. It releases older depth buffers while writing them to the pipe.
+
+Between-cup capture initially supplies three depth frames and only the matched
+third RGB image. When source-base depth agreement requires two extra samples,
+the owner sends a stateless `LNXD` request with the same 32-byte header:
+`rgb_len=0`, `depth_count=3`, and `config_len` bounded to 4 MiB. Its payload is
+configuration JSON, the original matched third depth image, then the two new
+depth-only images. There is **no RGB payload and no second inference**.
+Configuration adds `adaptive_previous_objects` (the unchanged compact masks
+and three per-object depth medians) and `adaptive_inference_ms` (the original
+inference duration). The native worker decodes one bounded object mask at a
+time, extends the five-frame mean, recomputes coordinates/diameter, and assesses
+the grid against the original matched depth. It retains no request state
+between calls. The response includes `geometry_only: true` and
+`adaptive_depth_version: 1`, preserving the original detection identities and
+inference duration. Sequence freshness and matched-frame identity remain
+validated by the camera owner.
 
 Configuration used by the current picker:
 
@@ -300,7 +318,7 @@ these additional executables with C++17 and OpenCV core/imgproc:
 
 | Executable used below | Sources / required definition |
 |---|---|
-| `object-depth-harness` | `object_depth_harness.cpp`, `object_depth.cpp` |
+| `object-depth-harness` | `object_depth_harness.cpp`, `object_depth.cpp`, `placement_common.cpp` |
 | `placement-replay` | `placement_replay.cpp`, `placement.cpp`, `placement_common.cpp`, `placement_cups.cpp`, `placement_depth.cpp`; `-DLYNX_PLACEMENT_REPLAY_MAIN` |
 | `placement-depth-parity` | `placement_depth_parity.cpp`, `placement_depth.cpp`, `placement_common.cpp`; `-DLYNX_PLACEMENT_DEPTH_PARITY_MAIN` |
 

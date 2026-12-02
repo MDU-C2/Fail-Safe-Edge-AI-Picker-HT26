@@ -258,7 +258,8 @@ batch does not send the arms Home between cups. Defaults are:
 | Intermediate path blends | 10 mm; receiving corner 3 mm; final targets stop exactly |
 | Home speed when requested | 200 mm/s, subject to an explicitly selected lower speed cap |
 | Camera-derived picking height | Off; `--camera-z` explicitly selects the existing measured-height policy |
-| Object-depth samples | Up to five distinct frames; `--depth-frames` accepts 1..9 |
+| Manual object-depth samples | Up to five distinct frames; `--depth-frames` accepts 1..9 |
+| Between-cup depth samples | Three, extended to five only when source-base depths disagree or are missing |
 | Normal scan | One full YOLO/perception pass |
 | Placement evidence | Fresh workspace and grid assessment after each completed cup |
 | Batch completion | Workspace observed empty: Home once, right then left, and finish |
@@ -270,11 +271,19 @@ explicit setting previously used in the Mac UI is not automatically imported.
 With `--camera-z`, the pick TCP uses the measured base Z minus 30 mm with a
 40 mm floor. Object depth uses the V4 mask-depth rule and available positive
 samples; the removed core/spread rejection does not block cup selection.
-Placement evidence and saved depth use the **latest raw aligned frame**.
-**Five raw depth samples do not mean five inference passes.** A scan performs
-one observation. Between-cup refresh requires a new camera sequence. The saved
-destination evidence must be clear; placement reservations and recovery remain
-part of execution.
+Manual scans preserve their configured depth burst and observation count.
+Between-cup refresh always takes one RGB observation: two fresh depth-only
+frames followed by one matched RGB/depth pair, with exactly one inference.
+If any source cup base lacks a positive depth in those three frames or its
+depth range exceeds 3 mm, two additional depth-only frames extend the geometry
+using the same segmentation. Bases already inside placement cells do not
+request this extension. The initial matched pair remains the saved image and
+raw grid evidence, even when later depth samples refine object coordinates.
+The saved destination evidence must be clear; placement reservations and
+recovery remain part of execution. This path requires a matching native worker
+advertising `adaptive_depth_version: 1`; a stale binary is rejected before
+camera acquisition. The sampling rule applies independently of manual
+`--depth-frames` and scan-observation settings.
 
 After each completed cup, the native CLI and managed native service capture the
 workspace and grid again, update cup selections and reconcile grid occupancy.

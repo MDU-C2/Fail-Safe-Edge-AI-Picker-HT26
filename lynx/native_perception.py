@@ -16,6 +16,70 @@ class NativePerception(WorkerTransport):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, perception=True, **kwargs)
 
+    def require_adaptive_depth(self):
+        if type(getattr(self, "adaptive_depth_version", None)) is not int or self.adaptive_depth_version != 1:
+            raise InferenceError("Adaptive between-cup capture requires an updated native worker; restart with matching code and binary.")
+
+    def extend_observation(self, previous, depths, matched_depth, config):
+        """Consume two extra depths, keeping the original matched frame for grid.
+
+        Packed masks and initial per-object medians make this stateless. No RGB
+        or inference request is sent, and no previous native request is retained.
+        """
+        self.require_adaptive_depth()
+        camera = config["intrinsics"]
+        width, height = camera["width"], camera["height"]
+        if (type(width) is not int or type(height) is not int
+                or not 0 < width <= 1920 or not 0 < height <= 1080
+                or len(matched_depth) != width * height * 2
+                or not isinstance(depths, list) or len(depths) != 2
+                or any(len(frame) != width * height * 2 for frame in depths)):
+            raise InferenceError("Adaptive depth requires two extra aligned depth frames.")
+        self._validate(previous, width, height, config["grid_snapshot"]["locations"])
+        payload = json.dumps({**config, "adaptive_previous_objects": previous["objects"],
+                              "adaptive_inference_ms": previous["inference_ms"]},
+                             allow_nan=False, separators=(",", ":")).encode()
+        if len(payload) > 4 * 1024 * 1024:
+            raise InferenceError("Adaptive geometry exceeds its size limit.")
+        if not self.lock.acquire(blocking=False):
+            raise InferenceError("Perception is already busy; there is no request queue.")
+        try:
+            if self.process.poll() is not None or self.process.stdin.closed:
+                raise InferenceError("Native perception is unavailable; restart the picker.")
+            self.sequence += 1
+            deadline = time.monotonic() + self.timeout
+            self._write(struct.pack("<4sIIIIIII", b"LNXD", self.sequence, width, height,
+                                    0, 3, len(payload), 0), deadline)
+            self._write(payload, deadline)
+            self._write(matched_depth, deadline)
+            while depths:
+                frame = depths.pop(0)
+                self._write(frame, deadline)
+                del frame
+            if sys.platform == "linux":
+                trim_unused_heap()
+            result, masks = self._response(self.sequence, deadline, max_mask_bytes=0,
+                                           max_json_bytes=4 * 1024 * 1024)
+            self._validate(result, width, height, config["grid_snapshot"]["locations"])
+            same_fields = ("detection_id", "class", "confidence", "x_px", "y_px", "mask_area_px",
+                           "segmentation", "bbox_xyxy")
+            if (type(result.get("adaptive_depth_version")) is not int
+                    or result["adaptive_depth_version"] != 1 or result.get("geometry_only") is not True
+                    or result["inference_ms"] != previous["inference_ms"]
+                    or [obj["detection_id"] for obj in result["objects"]]
+                    != [obj["detection_id"] for obj in previous["objects"]]
+                    or any(any(obj.get(key) != old.get(key) for key in same_fields)
+                           or any(not isinstance(obj.get(key), list) or len(obj[key]) != 5
+                                  for key in ("z_frames_mm", "robot_z_frames_mm"))
+                           for obj, old in zip(result["objects"], previous["objects"]))):
+                raise InferenceError("Native adaptive result does not match the original observation.")
+            return result
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            self.lock.release()
+
     def observe(self, rgb_planar, depths, config):
         """Consume the depth list (oldest first); retain latest raw frame outside.
 

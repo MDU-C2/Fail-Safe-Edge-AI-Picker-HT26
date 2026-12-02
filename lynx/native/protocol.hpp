@@ -40,6 +40,7 @@ struct Request {
     std::uint32_t height = 0;
     std::vector<unsigned char> bgr;
     bool perception = false;
+    bool depth_extension = false;
     std::string config_json;
     std::vector<std::vector<unsigned char>> depth_bytes;
 };
@@ -51,7 +52,8 @@ inline bool read_request(std::istream& input, Request& request) {
     if (input.gcount() == 0 && input.eof()) return false;
     if (input.gcount() != static_cast<std::streamsize>(header.size()))
         throw std::runtime_error("Truncated native header");
-    request.perception = std::memcmp(header.data(), "LNXP", 4) == 0;
+    request.depth_extension = std::memcmp(header.data(), "LNXD", 4) == 0;
+    request.perception = request.depth_extension || std::memcmp(header.data(), "LNXP", 4) == 0;
     if (!request.perception && std::memcmp(header.data(), "LNXQ", 4) != 0)
         throw std::runtime_error("Unknown native protocol magic");
     request.id = read_u32(header.data() + 4);
@@ -63,7 +65,7 @@ inline bool read_request(std::istream& input, Request& request) {
         throw std::runtime_error("Invalid native request ID or reserved field");
     if (!request.width || !request.height || request.width > kMaxWidth || request.height > kMaxHeight)
         throw std::runtime_error("Native frame exceeds configured limits");
-    const auto expected = std::uint64_t(request.width) * request.height * 3;
+    const auto expected = request.depth_extension ? 0 : std::uint64_t(request.width) * request.height * 3;
     if (bytes != expected) throw std::runtime_error("BGR length does not match frame dimensions");
     request.config_json.clear();
     request.depth_bytes.clear();
@@ -71,7 +73,9 @@ inline bool read_request(std::istream& input, Request& request) {
         std::array<unsigned char, 8> extension{};
         read_exact(input, extension.data(), extension.size());
         const auto config_size = read_u32(extension.data());
-        if (samples < 1 || samples > 9 || !config_size || config_size > kMaxJsonBytes ||
+        const auto limit = request.depth_extension ? kMaxPerceptionJsonBytes : kMaxJsonBytes;
+        if (samples < 1 || samples > 9 || (request.depth_extension && samples != 3) ||
+            !config_size || config_size > limit ||
             read_u32(extension.data() + 4) != 0)
             throw std::runtime_error("Invalid perception framing");
         request.config_json.resize(config_size);
@@ -86,7 +90,7 @@ inline bool read_request(std::istream& input, Request& request) {
     }
     request.bgr.resize(bytes);
     read_exact(input, request.bgr.data(), request.bgr.size());
-    if (request.perception) {
+    if (request.perception && !request.depth_extension) {
         // Gateway wire format is planar BGR888p. Convert one image in place
         // through a bounded additional buffer, outside the ML runtime.
         std::vector<unsigned char> interleaved(bytes);

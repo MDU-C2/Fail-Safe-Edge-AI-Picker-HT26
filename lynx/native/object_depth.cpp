@@ -1,5 +1,6 @@
 #include "object_depth.hpp"
 #include "depth_calibration.hpp"
+#include "placement_common.hpp"
 
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -206,18 +207,38 @@ json segmentation(const MaskGeometry& mask) {
             {"size", {mask.bounds.height, mask.bounds.width}}, {"data", base64(packed)}};
 }
 
+cv::Mat unpack_mask(const json& encoded, int width, int height, int& x, int& y) {
+    if (!encoded.is_object() || !encoded.contains("size")) invalid("Invalid retained segmentation");
+    const auto& size = encoded.at("size");
+    if (!size.is_array() || size.size() != 2) invalid("Invalid retained mask geometry");
+    const int rows = integer(size[0], 1, height), cols = integer(size[1], 1, width);
+    if (static_cast<std::size_t>(rows)*cols > kMaxObjectCropPixels)
+        invalid("Retained object mask exceeds resource limit");
+    // Share the strict packbits decoder with placement. Check the smaller
+    // object crop bound before it allocates an image-sized decoded mask.
+    const auto region = placement::decode_mask(encoded, cv::Size(width, height));
+    if (!region.valid()) invalid("Invalid retained mask encoding or geometry");
+    x = region.x; y = region.y;
+    return region.mask;
+}
+
 json describe(const std::string& name, double confidence, const MaskGeometry& mask,
-              const std::vector<cv::Mat>& depths, const CameraGeometry& camera) {
+              const std::vector<cv::Mat>& depths, const CameraGeometry& camera,
+              const json& previous_frames = json::array(), const json& previous_robot_frames = json::array()) {
     auto calibrated_median = [&](const cv::Mat& depth) -> std::optional<double> {
         const auto raw = values_at(depth, mask.bounds, mask.core);
         const double value = raw ? camera.depth_calibration.correct(*raw) : 0.;
         return value > 0. ? std::optional<double>(value) : std::nullopt;
     };
     auto value = calibrated_median(depths.back());
-    json frames = json::array(), robot_frames = json::array();
-    if (depths.size() > 1) {
+    json frames = previous_frames, robot_frames = previous_robot_frames;
+    if (depths.size() > 1 || !previous_frames.empty()) {
         double sum = 0;
         std::size_t count = 0;
+        for (const auto& current : previous_frames) if (!current.is_null()) {
+            sum += number(current);
+            ++count;
+        }
         for (const auto& depth : depths) {
             const auto current = calibrated_median(depth);
             frames.push_back(measurement(current));
@@ -245,7 +266,7 @@ json describe(const std::string& name, double confidence, const MaskGeometry& ma
         result["robot_z_mm"] = rounded(robot[2], 1);
         result["diameter_mm"] = rounded(2*std::sqrt(mask.pixels.size()/std::acos(-1.0))*(*value)/camera.fx, 1);
     }
-    if (depths.size() > 1) { result["z_frames_mm"] = frames; result["robot_z_frames_mm"] = robot_frames; }
+    if (depths.size() > 1 || !previous_frames.empty()) { result["z_frames_mm"] = frames; result["robot_z_frames_mm"] = robot_frames; }
     return result;
 }
 
@@ -340,6 +361,61 @@ nlohmann::json describe_objects(const nlohmann::json& detections,
     if (offset != masks.size()) invalid("Unclaimed mask bytes");
     mark_bases(objects, boxes);
     return objects;
+}
+
+nlohmann::json extend_object_depths(const nlohmann::json& previous,
+                                   const std::vector<cv::Mat>& depths,
+                                   const nlohmann::json& config) {
+    const int width = integer(config.at("intrinsics").at("width"), 1, kMaxWidth);
+    const int height = integer(config.at("intrinsics").at("height"), 1, kMaxHeight);
+    if (depths.size() != 2 || !previous.is_array() || previous.size() > kMaxDetections)
+        invalid("Adaptive depth requires two extra frames and bounded previous objects");
+    for (const auto& depth : depths)
+        if (depth.type() != CV_16UC1 || depth.cols != width || depth.rows != height)
+            invalid("Extra depth frames must match the original observation");
+    const auto camera = geometry(config, width, height);
+    json result = json::array();
+    std::set<int> identities;
+    std::size_t total_pixels = 0;
+    for (const auto& object : previous) {
+        const int id = integer(object.at("detection_id"), 0, static_cast<int>(kMaxDetections)-1);
+        if (!identities.insert(id).second) invalid("Duplicate retained detection identity");
+        const auto name = object.at("class").get<std::string>();
+        if (name != "CUP" && name != "CUP BASE" && name != "CUP HANDLE") invalid("Invalid retained class");
+        const double confidence = number(object.at("confidence"));
+        if (confidence < 0 || confidence > 1) invalid("Invalid retained confidence");
+        const auto& frames = object.at("z_frames_mm");
+        const auto& robot_frames = object.at("robot_z_frames_mm");
+        if (!frames.is_array() || frames.size() != 3 || !robot_frames.is_array() || robot_frames.size() != 3)
+            invalid("Adaptive continuation requires exactly three initial depth medians");
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            if (frames[i].is_null() != robot_frames[i].is_null()) invalid("Inconsistent retained depth evidence");
+            if (!frames[i].is_null()) {
+                if (number(frames[i]) <= 0) invalid("Invalid retained optical depth");
+                (void)number(robot_frames[i]);
+            }
+        }
+        int x = 0, y = 0;
+        const auto raw = unpack_mask(object.at("segmentation"), width, height, x, y);
+        if (raw.total() > kMaxRetainedCropPixels-total_pixels) invalid("Retained masks exceed resource limits");
+        total_pixels += raw.total();
+        const auto mask = mask_geometry(raw, x, y);
+        auto updated = describe(name, confidence, mask, depths, camera, frames, robot_frames);
+        updated["detection_id"] = id;
+        updated["bbox_xyxy"] = object.at("bbox_xyxy");
+        if (name == "CUP BASE") {
+            // These two relations depend only on the unchanged RGB boxes.
+            if (!object.at("in_cup").is_boolean() || !object.at("near_handle").is_boolean())
+                invalid("Invalid retained base relations");
+            updated["in_cup"] = object["in_cup"]; updated["near_handle"] = object["near_handle"];
+            const auto& z = updated["robot_z_mm"];
+            const bool cup_height = !z.is_null() && z.get<double>() >= kCupZMin && z.get<double>() <= kCupZMax;
+            updated["cup_height"] = cup_height;
+            updated["is_cup"] = object["in_cup"].get<bool>() || object["near_handle"].get<bool>() || cup_height;
+        }
+        result.push_back(std::move(updated));
+    }
+    return result;
 }
 
 }  // namespace lynx

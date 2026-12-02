@@ -150,7 +150,7 @@ class CameraClient:
             )
         return payload
 
-    def capture_raw(self, timeout_s=10, *, fresh=True):
+    def capture_raw(self, timeout_s=10, *, fresh=True, after_sequence=None):
         """Return ``(bgr_image, uint16_depth_mm, metadata)`` for one new frame.
 
         Both streamed GETs are opened before either body is downloaded. This
@@ -159,15 +159,27 @@ class CameraClient:
         ``received_monotonic`` marks completion of reception and decoding.
         ``observed_at`` is this host's UTC time at the start of the capture.
         The age starts before the baseline read, so retries never make an old
-        observation appear younger.
+        observation appear younger. A caller extending a fresh burst can supply
+        its last sequence to accept a newer frame already published during work.
         """
+        return self._capture_channels(timeout_s, fresh=fresh, include_rgb=True, after_sequence=after_sequence)
+
+    def capture_depth_raw(self, timeout_s=10, *, after_sequence=None):
+        """Read one fresh RAW16 depth frame without downloading its RGB image."""
+        _, depth, frame = self._capture_channels(timeout_s, fresh=True, include_rgb=False, after_sequence=after_sequence)
+        return depth, frame
+
+    def _capture_channels(self, timeout_s, *, fresh, include_rgb, after_sequence):
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise CameraError("Capture timeout must be a positive, finite number")
         observation_started = time.monotonic()
         observed_at = datetime.now(timezone.utc).isoformat()
         deadline = observation_started + timeout_s
-        baseline = None
-        last_error = CameraError("No newer matching RGB + depth pair was available")
+        if after_sequence is not None and (not fresh or type(after_sequence) is not int or after_sequence < 0):
+            raise CameraError("A previous sequence must be a non-negative integer for a fresh capture")
+        baseline = after_sequence
+        channels = "matching RGB + depth pair" if include_rgb else "depth frame"
+        last_error = CameraError(f"No newer {channels} was available")
 
         while time.monotonic() < deadline:
             rgb_response = depth_response = None
@@ -183,28 +195,30 @@ class CameraClient:
                     if self._status_sequence(deadline) <= baseline:
                         raise NoNewCameraFrame("Camera has not published a newer frame (possibly frozen)")
 
-                rgb_response = self._get_before("/camera/rgb", deadline, stream=True)
+                if include_rgb:
+                    rgb_response = self._get_before("/camera/rgb", deadline, stream=True)
                 depth_response = self._get_before("/camera/depth", deadline, stream=True)
-                rgb_sequence, width, height, timestamp = self._frame_headers(rgb_response, "BGR888p")
-                depth_sequence, depth_width, depth_height, depth_timestamp = self._frame_headers(depth_response, "RAW16")
-
+                sequence, width, height, timestamp = self._frame_headers(depth_response, "RAW16")
                 if self.max_dimensions is not None and (width > self.max_dimensions[0] or height > self.max_dimensions[1]):
                     raise CameraError("Camera frame exceeds this runtime's configured dimension limit")
-                if rgb_sequence != depth_sequence:
-                    raise _TransientCameraError("RGB and depth frame sequences did not match")
-                if fresh and rgb_sequence <= baseline:
+                rgb_bytes = None
+                if include_rgb:
+                    rgb_sequence, rgb_width, rgb_height, rgb_timestamp = self._frame_headers(rgb_response, "BGR888p")
+                    if rgb_sequence != sequence:
+                        raise _TransientCameraError("RGB and depth frame sequences did not match")
+                    if (rgb_width, rgb_height) != (width, height):
+                        raise CameraError("RGB and aligned depth dimensions do not match")
+                    if rgb_timestamp != timestamp:
+                        raise CameraError("Matching RGB and depth have different timestamps")
+                if fresh and sequence <= baseline:
                     raise NoNewCameraFrame("Camera has not published a newer frame (possibly frozen)")
-                if (width, height) != (depth_width, depth_height):
-                    raise CameraError("RGB and aligned depth dimensions do not match")
-                if timestamp != depth_timestamp:
-                    raise CameraError("Matching RGB and depth have different timestamps")
-
-                rgb_bytes = self._payload(rgb_response, width * height * 3, deadline)
+                if include_rgb:
+                    rgb_bytes = self._payload(rgb_response, width * height * 3, deadline)
                 depth_bytes = self._payload(depth_response, width * height * 2, deadline)
                 self._remaining(deadline)
                 return rgb_bytes, depth_bytes, {
                     "width": width, "height": height,
-                    "sequence": rgb_sequence,
+                    "sequence": sequence,
                     "timestamp": timestamp,
                     "observed_at": observed_at,
                     "received_monotonic": time.monotonic(),
@@ -222,7 +236,7 @@ class CameraClient:
                 time.sleep(min(0.05, remaining))
 
         error_type = NoNewCameraFrame if isinstance(last_error, NoNewCameraFrame) else TransientCameraError
-        raise error_type(f"Could not capture a fresh matching RGB + depth pair: {last_error}") from last_error
+        raise error_type(f"Could not capture a fresh {channels}: {last_error}") from last_error
 
     def capture_latest_raw(self, timeout_s=10):
         """V4 scan entry point: use the latest matched pair without a baseline wait."""

@@ -542,7 +542,7 @@ def main(argv=None):
     parser.add_argument("--grid-cell-size", type=float, default=80.0, help="Fallback cell width in mm (default 80; 20..200); the grid file's cell_size_mm takes precedence")
     parser.add_argument("--conf", type=float, default=0.5)
     parser.add_argument("--depth-frames", type=int, choices=range(1, 10), default=5,
-                        help="Fresh depth samples per observation (default 5); grid checks retain raw aligned depth")
+                        help="Depth samples for ordinary scans (default 5). Between-cup checks use 3 plus 2 on disagreement.")
     height = parser.add_mutually_exclusive_group()
     height.add_argument("--camera-z", dest="camera_z", action="store_true", default=True,
                         help="Pick at measured cup-base Z minus 30 mm, with a 40 mm minimum TCP height (default)")

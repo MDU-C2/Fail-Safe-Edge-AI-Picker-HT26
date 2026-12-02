@@ -208,25 +208,22 @@ to the script. Keep it paired with the six-cell outside-tray layout. The current
 hand-eye profile uses nominal table checks without a frozen reference sidecar.
 The separate `calibration/calibration.json` is not a substitute for this profile.
 
-`--depth-frames` defaults to **5**. Samples form one observation, not five grid
-checks. Both workflows use `DEPTH_CORE_FRACTION = 0.5`: a 100 × 80 pixel
-detection uses its central 50 × 40 pixels, intersected with the original YOLO
-mask. This removes approximately 25% from each side, retaining 50% of each
-dimension (about 25% of a rectangular mask's area), rather than a fixed pixel
-margin. The median uses only finite, positive depth values in that region;
-an empty or invalid core returns no depth instead of falling back to the edges.
-Available per-frame medians are averaged as before. The latest matched RGB and
-its raw aligned depth are retained for UI placement checks and saved images.
-An ordinary scan can use the latest matching pair and the available samples if
-the stream stops advancing. A MacBook after-placement check first waits for a
-new frame after motion finishes, then collects one normal depth burst and runs
-detection once. It fails without a new first frame. The MacBook check uses that
-same observation for **source cups and placement-grid assessment**, including
-the table reference, destination depth and occupancy reconciliation. Cups in the
-placement area remain excluded from source picking. No second capture or model
-run is needed for the grid. A source-only configuration retains the earlier
-behavior: cached placement geometry excludes grid cups, while destination
-evidence remains from the manual scan and grid occupancy is not reassessed.
+The initial workspace scan uses `--depth-frames` (default **5**). Each object’s
+depth estimate averages the available per-frame medians inside the central
+half of its segmentation mask’s width and height. For example, a 100 × 80 pixel
+bounding box contributes valid mask pixels inside its central 50 × 40 pixels.
+
+Between cups, Mac, Pi and Lynx collect two fresh depth frames followed by a
+third depth frame paired with **one RGB image**. Detection runs once. If any
+cup base outside the placement grid has a missing measurement or a spread
+greater than **3 mm** across its three depth medians, the scanner requests
+exactly **two more depth frames** and updates geometry using the same masks.
+Bases with unknown positions are included in this check. On either path the
+saved image, raw depth for grid occupancy, and camera sequence refer to the
+matched pair from sample three. The saved frame’s `depth_sampling` lists the
+sequences used for object measurements and the number of extra samples.
+The resulting observation supplies both the source-cup check and the grid
+check when enabled. Source-only mode uses the cached placement geometry.
 
 Dual-arm and left-only travel TCP heights are **250 mm**.
 Requested gripper opening remains **diameter + 70 mm**. `--camera-z` is disabled by default; when enabled it uses

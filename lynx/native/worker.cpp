@@ -24,7 +24,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "2.1.0";
+constexpr char kVersion[] = "2.2.0";
 
 void release_unused_heap() {
 #if defined(__GLIBC__)
@@ -309,7 +309,7 @@ int main(int argc, char** argv) {
             (void)segmenter.infer(warmup);
         }
         lynx::write_response(std::cout, 0, 0,
-            "{\"ready\":true,\"protocol_version\":1,\"perception_version\":2,\"depth_calibration_version\":1,\"version\":\"" + std::string(kVersion) +
+            "{\"ready\":true,\"protocol_version\":1,\"perception_version\":2,\"depth_calibration_version\":1,\"adaptive_depth_version\":1,\"version\":\"" + std::string(kVersion) +
             "\",\"ncnn_version\":\"" + NCNN_VERSION_STRING + "\",\"opencv_version\":\"" + CV_VERSION +
             "\",\"postprocess\":\"ultralytics-8.4.166-retina\",\"input_size\":" + std::to_string(options.side) +
             ",\"classes_count\":" + std::to_string(options.classes) + ",\"max_detections\":" +
@@ -317,6 +317,35 @@ int main(int argc, char** argv) {
         lynx::Request request;
         while (lynx::read_request(std::cin, request)) {
             try {
+                if (request.depth_extension) {
+                    // Stateless continuation: exact masks and initial medians
+                    // replace the old depth burst. Never run the model here.
+                    const auto config = nlohmann::json::parse(request.config_json);
+                    if (!config.is_object() || config.at("intrinsics").at("width") != request.width ||
+                        config.at("intrinsics").at("height") != request.height ||
+                        config.at("names").size() != static_cast<std::size_t>(options.classes))
+                        throw std::runtime_error("Adaptive configuration does not match this frame/model");
+                    const auto elapsed = config.at("adaptive_inference_ms");
+                    if (!elapsed.is_number() || !std::isfinite(elapsed.get<double>()) || elapsed.get<double>() < 0)
+                        throw std::runtime_error("Invalid original inference duration");
+                    const cv::Mat matched(request.height, request.width, CV_16UC1, request.depth_bytes[0].data());
+                    std::vector<cv::Mat> extra;
+                    for (std::size_t i = 1; i < request.depth_bytes.size(); ++i)
+                        extra.emplace_back(request.height, request.width, CV_16UC1, request.depth_bytes[i].data());
+                    const auto objects = lynx::extend_object_depths(config.at("adaptive_previous_objects"), extra, config);
+                    extra.clear();
+                    for (std::size_t i = 1; i < request.depth_bytes.size(); ++i)
+                        std::vector<unsigned char>().swap(request.depth_bytes[i]);
+                    release_unused_heap();
+                    const auto slots = lynx::assess_placement(matched, objects, config);
+                    nlohmann::json response = {{"width", request.width}, {"height", request.height},
+                        {"inference_ms", elapsed}, {"objects", objects}, {"slots", slots},
+                        {"perception_version", 2}, {"adaptive_depth_version", 1}, {"geometry_only", true}};
+                    lynx::write_response(std::cout, request.id, 0, response.dump(), {}, lynx::kMaxPerceptionJsonBytes);
+                    request = lynx::Request{};
+                    release_unused_heap();
+                    continue;
+                }
                 auto result = segmenter.infer(request);
                 if (request.perception) {
                     release_unused_heap();

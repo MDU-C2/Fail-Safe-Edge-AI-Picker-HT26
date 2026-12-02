@@ -265,13 +265,23 @@ class RawCamera:
         self.K = {"width": 8, "height": 6, "fx": 100.0, "fy": 100.0,
                   "cx": 4.0, "cy": 3.0}
         self.calls, self.timeouts, self.raw_frames = 0, [], []
+        self.kinds, self.depth_values = [], None
         self.sequences = None
         self.on_capture = lambda camera, frame: None
 
     def intrinsics(self):
         return copy.deepcopy(self.K)
 
-    def capture_raw(self, timeout_s):
+    def capture_raw(self, timeout_s, *, after_sequence=None):
+        self.kinds.append("pair")
+        return self._capture(timeout_s)
+
+    def capture_depth_raw(self, timeout_s, *, after_sequence=None):
+        self.kinds.append("depth")
+        _, depth, frame = self._capture(timeout_s)
+        return depth, frame
+
+    def _capture(self, timeout_s):
         self.calls += 1
         self.timeouts.append(timeout_s)
         started = self.clock.now
@@ -283,7 +293,8 @@ class RawCamera:
                  "observation_started_monotonic": started,
                  "received_monotonic": self.clock.now}
         rgb = bytes([self.calls]) * (8 * 6 * 3)
-        depth = struct.pack("<H", 500 + self.calls) * (8 * 6)
+        value = self.depth_values[self.calls-1] if self.depth_values is not None else 500+self.calls
+        depth = struct.pack("<H", value) * (8 * 6)
         self.raw_frames.append((rgb, depth, copy.deepcopy(frame)))
         self.on_capture(self, frame)
         return rgb, depth, frame
@@ -295,7 +306,11 @@ class ConsumingWorker:
                                      weights=Path("/offline/model.ncnn.bin"),
                                      sha256="b" * 64, precision="int8")
         self.calls = []
+        self.extensions = []
         self.on_observe = lambda: None
+
+    def require_adaptive_depth(self):
+        pass
 
     def observe(self, rgb, depths, config):
         pixels = config["intrinsics"]["width"] * config["intrinsics"]["height"]
@@ -314,6 +329,7 @@ class ConsumingWorker:
                "mask_area_px": 9, "diameter_mm": 50.0, "cup_height": True,
                "depth_quality": {"valid": True, "reason": None}}
         if len(values) > 1:
+            obj["z_frames_mm"] = values
             obj["robot_z_frames_mm"] = [700 - value for value in values]
         slots = [{"id": place["id"], "state": "clear", "reason": "Clear visible table.",
                   "reason_code": "clear", "polygon_px": [[1, 1], [6, 1], [6, 5], [1, 5]],
@@ -323,6 +339,18 @@ class ConsumingWorker:
                  for place in config["grid_snapshot"]["locations"]]
         self.on_observe()
         return {"objects": [obj], "slots": slots, "inference_ms": 2.0}
+
+    def extend_observation(self, previous, depths, matched, config):
+        self.extensions.append({"previous": copy.deepcopy(previous), "depths": tuple(depths),
+                                "matched": matched, "list": depths})
+        result = copy.deepcopy(previous)
+        for obj in result["objects"]:
+            obj["z_frames_mm"] += [struct.unpack_from("<H", raw)[0] for raw in depths]
+            obj["robot_z_frames_mm"] = [700-value for value in obj["z_frames_mm"]]
+            obj["z_mm"] = sum(obj["z_frames_mm"])/len(obj["z_frames_mm"])
+            obj["robot_z_mm"] = 700-obj["z_mm"]
+        depths.clear()
+        return result
 
 
 @pytest.fixture
@@ -606,10 +634,10 @@ def test_between_cup_grid_capture_uses_fresh_bursts_and_complete_evidence(captur
                              rig.store, scan_observations=observations)
     inventory, _ = service.capture("between_cups_grid")
     evidence = inventory["placement_observation"]
-    assert rig.camera.calls == 5 * observations
-    assert len(rig.worker.calls) == observations
-    assert evidence["frame_sequences"] == [5 * (index + 1) for index in range(observations)]
-    assert evidence["frame_count"] == observations
+    assert rig.camera.kinds == ["depth", "depth", "pair"]
+    assert len(rig.worker.calls) == 1 and not rig.worker.extensions
+    assert evidence["frame_sequences"] == [3]
+    assert evidence["frame_count"] == 1
     assert evidence["grid_snapshot"] == rig.grid.snapshot()
     assert evidence["applied"] is False
     assert rig.grid.path.read_bytes() == original_grid
@@ -626,9 +654,71 @@ def test_between_cup_capture_rejects_frozen_camera_without_using_cached_pair(cap
     def no_new_frame(timeout_s):
         raise NoNewCameraFrame("Camera frozen after placement")
     rig.camera.capture_raw = no_new_frame
+    rig.camera.capture_depth_raw = no_new_frame
     with pytest.raises(NoNewCameraFrame, match="frozen"):
         rig.service.capture(purpose)
     assert rig.camera.calls == 0 and not rig.worker.calls
+    assert not list(rig.store.folder.iterdir())
+
+
+@pytest.mark.parametrize("purpose", ["between_cups", "between_cups_grid"])
+@pytest.mark.parametrize("configured_depths", [1, 5, 9])
+def test_adaptive_native_disagreement_uses_one_rgb_and_preserves_original_grid_depth(
+        capture_rig, purpose, configured_depths):
+    rig = capture_rig
+    rig.camera.depth_values = [500, 510, 520, 530, 540]
+    service = CaptureService(rig.camera, rig.worker, rig.calibration, rig.grid, rig.store,
+                             depth_frames=configured_depths, scan_observations=3)
+    before = rig.grid.path.read_bytes()
+    inventory, started = service.capture(purpose)
+    assert rig.camera.kinds == ["depth", "depth", "pair", "depth", "depth"]
+    assert len(rig.worker.calls) == len(rig.worker.extensions) == 1
+    initial, extra = rig.worker.calls[0], rig.worker.extensions[0]
+    assert initial["list"] == extra["list"] == []
+    assert initial["rgb"] == rig.camera.raw_frames[2][0]
+    assert extra["matched"] == rig.camera.raw_frames[2][1]
+    assert [struct.unpack_from("<H", raw)[0] for raw in extra["depths"]] == [530, 540]
+    assert inventory["frame"]["sequence"] == 3
+    assert inventory["frame"]["depth_sampling"]["sequences"] == [1, 2, 3, 4, 5]
+    assert inventory["frame"]["depth_sampling"]["rgb_sequence"] == 3
+    assert inventory["frame"]["depth_sampling"]["extra_depth_samples"] == 2
+    assert inventory["cups"][0]["z_frames"] == [200, 190, 180, 170, 160]
+    assert depth_png_samples(inventory["images"]["depth"]) == [520] * 48
+    assert inventory["placement_observation"]["frame_count"] == 1
+    assert len(inventory["model"]["observation_results"]) == 1
+    assert inventory["model"]["inference_ms"] == 2.0 and started == 100.0
+    assert rig.grid.path.read_bytes() == before
+
+
+def test_adaptive_native_requires_capability_before_any_camera_request(capture_rig, monkeypatch):
+    from lynx.native_transport import InferenceError
+    rig = capture_rig
+    def old_worker():
+        raise InferenceError("updated native worker required")
+    monkeypatch.setattr(rig.worker, "require_adaptive_depth", old_worker)
+    with pytest.raises(InferenceError, match="updated"):
+        rig.service.capture("between_cups_grid")
+    assert rig.camera.calls == 0 and not rig.worker.calls
+    assert not list(rig.store.folder.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["frozen", "dimensions", "reference"])
+def test_adaptive_native_extra_depth_failure_saves_no_partial_scan(capture_rig, failure):
+    rig = capture_rig
+    rig.camera.depth_values = [500, 510, 520, 530, 540]
+    def on_capture(camera, frame):
+        if camera.calls != 4:
+            return
+        if failure == "frozen":
+            frame["sequence"] = 3
+        elif failure == "dimensions":
+            frame["width"] += 1
+        else:
+            rig.reference_path.unlink()
+    rig.camera.on_capture = on_capture
+    with pytest.raises((CameraError, SelectionError)):
+        rig.service.capture("between_cups_grid")
+    assert len(rig.worker.calls) == 1 and not rig.worker.extensions
     assert not list(rig.store.folder.iterdir())
 
 
@@ -671,7 +761,7 @@ def test_source_presence_uses_latest_assignment_not_an_older_grid_observation(ca
             result["slots"][0]["assigned_cups"] = [{"object_indices": [0], "detection_ids": [10]}]
         return result
     monkeypatch.setattr(rig.worker, "observe", moving_cup)
-    inventory, _ = service.capture("between_cups_grid")
+    inventory, _ = service.capture("scan")
     assert inventory["source_presence"] == {"cup_detections": 1}
     assert inventory["placement_observation"]["cup_summary"]["assigned_count"] == 0
 

@@ -82,6 +82,21 @@ void test_protocol() {
         rejects([&] { std::istringstream stream(invalid); lynx::read_request(stream, request); },
                 "Malformed perception framing must fail closed");
     }
+    auto depth_header = [&](std::uint32_t samples, std::uint32_t config_size) {
+        auto text = perception_header(samples, config_size);
+        text[3] = 'D';
+        for (int i = 16; i < 20; ++i) text[i] = 0;
+        return text;
+    };
+    std::istringstream extension(depth_header(3, 2) + "{}" + depths + depths + depths);
+    check(lynx::read_request(extension, request) && request.depth_extension && request.bgr.empty() &&
+          request.depth_bytes.size() == 3, "Depth continuation must contain no RGB");
+    for (const auto& invalid : {depth_header(2, 2), depth_header(4, 2),
+                               depth_header(3, lynx::kMaxPerceptionJsonBytes+1),
+                               depth_header(3, 2)+"{}"+depths+depths}) {
+        rejects([&] { std::istringstream stream(invalid); lynx::read_request(stream, request); },
+                "Malformed adaptive framing must fail closed");
+    }
     std::ostringstream response;
     lynx::write_response(response, 17, 0, "{}", {0, 1, 1});
     const auto wire = response.str();

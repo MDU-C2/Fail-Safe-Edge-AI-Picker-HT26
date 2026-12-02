@@ -7,7 +7,7 @@ Depth helpers for picker_workflow.py and the browser dashboard:
                                   width and height, excluding background and edges
 
 The legacy capture_averaged helper assumes a static scene. The unified application
-uses capture_fresh_samples and preserves newest raw aligned depth for grid checks.
+uses fixed or adaptive sample bursts and preserves RGB-aligned raw depth for grid checks.
 Needs: numpy, opencv-python, requests (through the gateway object).
 """
 
@@ -152,3 +152,23 @@ def capture_fresh_samples(camera, count=DEFAULT_DEPTH_FRAMES, timeout_s=10, *, r
                                 "timestamps": [item.get("timestamp") for item in metadata],
                                 "grid_evidence": "latest_raw_aligned_frame"}
     return rgb, depth, result, tuple(samples)
+
+
+def _depth_array(raw, frame):
+    return np.frombuffer(raw, dtype="<u2").reshape(frame["height"], frame["width"])
+
+
+def capture_adaptive_samples(camera):
+    """NumPy view of three raw samples with the aligned RGB on sample three."""
+    from adaptive_depth import capture_initial_raw
+    rgb, _, frame, raw_samples = capture_initial_raw(camera)
+    image = np.frombuffer(rgb, dtype=np.uint8).reshape(3, frame["height"], frame["width"])
+    samples = tuple(_depth_array(raw, frame) for raw in raw_samples)
+    return image.transpose(1, 2, 0).copy(), samples[-1], frame, samples
+
+
+def extend_adaptive_samples(camera, frame, initial):
+    """Append only the two new depth arrays; initial arrays keep their identity."""
+    from adaptive_depth import capture_extra_raw
+    extras = capture_extra_raw(camera, frame)
+    return initial + tuple(_depth_array(raw, frame) for raw in extras)

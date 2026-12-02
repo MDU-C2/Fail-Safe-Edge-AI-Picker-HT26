@@ -31,8 +31,10 @@ import numpy as np
 from camera_client import CameraClient, CameraError
 from calibration_depth import corrected_depth, depth_parameters
 from cup_commands import CupSession
-from picker_depth import capture_fresh_samples, mask_depth, DEFAULT_DEPTH_FRAMES
-from detection_masks import encode_mask
+from picker_depth import (capture_fresh_samples, capture_adaptive_samples,
+                          extend_adaptive_samples, mask_depth, DEFAULT_DEPTH_FRAMES)
+from adaptive_depth import needs_more_depth
+from detection_masks import encode_mask, decode_mask
 from cup_inventory import (SelectionError, atomic_json, build_inventory, finite_number, normalize_offset,
                            save_inventory)
 from robot_client import RobotClient, RobotCommandError
@@ -203,33 +205,85 @@ class Detector:
         if valid:
             z = sum(valid) / len(valid)
 
-        x = y = None
-        robot = (None, None, None)
-        if z:                                      # pinhole model
-            x = (u - self.K["cx"]) * z / self.K["fx"]
-            y = (v - self.K["cy"]) * z / self.K["fy"]
-            robot = self.calibration.to_robot(x, y, z)
-        diameter_px = 2 * math.sqrt(int(mask.sum()) / math.pi)
-        diameter = diameter_px * z / self.K["fx"] if z else None
+        area = int(mask.sum())
         result = {
             "class": name,
             "confidence": round(confidence, 3),
-            "x_mm": mm(x),
-            "y_mm": mm(y),
             "x_px": round(u, 1),
             "y_px": round(v, 1),
-            "z_mm": mm(z),                         # distance from the camera
-            "robot_x_mm": mm(robot[0]),
-            "robot_y_mm": mm(robot[1]),
-            "robot_z_mm": mm(robot[2]),
-            "mask_area_px": int(mask.sum()),
+            "mask_area_px": area,
             "segmentation": encode_mask(mask),
-            "diameter_mm": mm(diameter),
+            **Detector.geometry(self, u, v, area, z),
         }
         if samples:
             result["z_frames_mm"] = [mm(value) for value in z_frames]
             result["robot_z_frames_mm"] = robot_z_frames
         return result
+
+    def geometry(self, u, v, area, z):
+        """Project one exact mask centroid using its temporal optical depth."""
+        x = y = None
+        robot = (None, None, None)
+        if z:
+            x = (u - self.K["cx"]) * z / self.K["fx"]
+            y = (v - self.K["cy"]) * z / self.K["fy"]
+            robot = self.calibration.to_robot(x, y, z)
+        diameter = 2 * math.sqrt(area / math.pi) * z / self.K["fx"] if z else None
+        return {"x_mm": mm(x), "y_mm": mm(y), "z_mm": mm(z),
+                "robot_x_mm": mm(robot[0]), "robot_y_mm": mm(robot[1]),
+                "robot_z_mm": mm(robot[2]), "diameter_mm": mm(diameter)}
+
+    def remeasure(self, objects, depth):
+        """Update geometry from retained exact masks without running inference.
+
+        Both direct and isolated detectors produce the same encoded masks.
+        Only the two extra depths are measured; the first three measurements
+        and encoded mask are retained. ``depth`` remains the original aligned
+        frame used for grid evidence, never a later depth under an old RGB.
+        """
+        samples = getattr(self, "_depth_samples", ())
+        if len(samples) != 5:
+            raise CameraError("Adaptive depth continuation requires exactly five samples")
+        depth_scale, depth_offset = depth_parameters(self.calibration)
+        measured = []
+        for obj in objects:
+            region = decode_mask(obj.get("segmentation"), depth.shape)
+            box = obj.get("bbox_xyxy")
+            if (region is None or not isinstance(box, (list, tuple)) or len(box) != 4
+                    or not all(finite_number(value) for value in box)):
+                raise CameraError("Cannot update depth geometry without the original segmentation and box")
+            prior_depths, prior_robot = obj.get("z_frames_mm"), obj.get("robot_z_frames_mm")
+            if (not isinstance(prior_depths, list) or len(prior_depths) != 3
+                    or not isinstance(prior_robot, list) or len(prior_robot) != 3
+                    or any(value is not None and (not finite_number(value) or value <= 0)
+                           for value in prior_depths)
+                    or any(value is not None and not finite_number(value) for value in prior_robot)):
+                raise CameraError("Cannot update depth geometry without the original three measurements")
+            x, y, crop = region
+            ys, xs = np.nonzero(crop)
+            u, v = float(xs.mean()) + x, float(ys.mean()) + y
+            z_frames, robot_z_frames = list(prior_depths), list(prior_robot)
+            for sample in samples[3:]:
+                value = corrected_depth(mask_depth(
+                    sample[y:y + crop.shape[0], x:x + crop.shape[1]], crop), depth_scale, depth_offset)
+                z_frames.append(mm(value))
+                robot_z_frames.append(None if value is None else mm(self.calibration.to_robot(
+                    (u - self.K["cx"]) * value / self.K["fx"],
+                    (v - self.K["cy"]) * value / self.K["fy"], value)[2]))
+            valid = [value for value in z_frames if value]
+            z = sum(valid) / len(valid) if valid else None
+            updated = dict(obj)
+            updated.update(Detector.geometry(self, u, v, int(crop.sum()), z))
+            updated.update(z_frames_mm=z_frames, robot_z_frames_mm=robot_z_frames)
+            if updated["class"] == "CUP BASE":
+                # Spatial associations came from the original inference boxes,
+                # which may have more precision than their saved representation.
+                updated["cup_height"] = (updated["robot_z_mm"] is not None
+                                         and CUP_Z_MIN <= updated["robot_z_mm"] <= CUP_Z_MAX)
+                updated["is_cup"] = (updated["in_cup"] or updated["near_handle"]
+                                     or updated["cup_height"])
+            measured.append(updated)
+        return measured
 
 
 def mm(value):
@@ -384,9 +438,12 @@ class CaptureService:
         if self._read_table_reference() != self._table_reference_bytes:
             raise SelectionError("Empty-table reference changed. Restart and scan again.")
 
-    def _observe(self, *, require_fresh=False):
-        rgb, depth, frame, samples = capture_fresh_samples(
-            self.camera, self.depth_frames, require_fresh=require_fresh)
+    def _observe(self, *, require_fresh=False, adaptive=False, geometry=None):
+        if adaptive:
+            rgb, depth, frame, samples = capture_adaptive_samples(self.camera)
+        else:
+            rgb, depth, frame, samples = capture_fresh_samples(
+                self.camera, self.depth_frames, require_fresh=require_fresh)
         if rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.shape[:2] != (self.detector.K.get("height"), self.detector.K.get("width")):
             raise CameraError("Image dimensions do not match the camera intrinsics.")
         if depth.shape != rgb.shape[:2]:
@@ -400,9 +457,16 @@ class CaptureService:
                 objects, annotated = analyse_observation(rgb, depth, frame)
             else:
                 objects, annotated = self.detector.analyse(rgb, depth)
+            elapsed_ms = (time.perf_counter() - before) * 1000
+            if adaptive and needs_more_depth(
+                    objects, locations=(geometry or {}).get("locations", ()),
+                    cell_size=(geometry or {}).get("cell_size_mm", self._default_grid_cell_size),
+                    offset=self.detector.calibration.offset):
+                samples = extend_adaptive_samples(self.camera, frame, samples)
+                self.detector._depth_samples = samples
+                objects = Detector.remeasure(self.detector, objects, depth)
         finally:
             self.detector._depth_samples = ()
-        elapsed_ms = (time.perf_counter() - before) * 1000
         return rgb, depth, frame, started, objects, annotated, elapsed_ms
 
     def capture(self, purpose):
@@ -459,12 +523,14 @@ class CaptureService:
             except SelectionError as error:
                 grid_error = str(error)
         observations, sequences, inference_results = [], [], []
-        count = self.scan_observations if grid_scan and snapshot is not None else 1
+        count = self.scan_observations if purpose == "scan" and snapshot is not None else 1
+        sampling_geometry = self._source_grid_geometry if source_only else snapshot
         completed, restarts = 0, 0
         generation = getattr(self.detector, "generation", None)
         while completed < count:
             rgb, depth, frame, started, objects, annotated, elapsed_ms = (
-                self._observe(require_fresh=True) if require_fresh else self._observe())
+                self._observe(require_fresh=True, adaptive=True, geometry=sampling_geometry)
+                if require_fresh else self._observe())
             current_generation = getattr(self.detector, "generation", None)
             if current_generation != generation:
                 if completed:
@@ -510,7 +576,7 @@ class CaptureService:
         elif observations:
             self.placement_vision.exclude_placed_cups(inventory["cups"], snapshot["locations"])
             if grid_scan:
-                if self.scan_observations == 1:
+                if count == 1:
                     from placement_records import combine
                     observation = combine(snapshot, observations, sequences)
                 else:
@@ -787,7 +853,7 @@ def main(argv=None):
     parser.add_argument("--gateway", default="http://169.254.219.127:8000")
     parser.add_argument("--conf", type=float, default=0.5)
     parser.add_argument("--depth-frames", type=int, choices=range(1, 10), default=DEFAULT_DEPTH_FRAMES,
-                        help="Fresh frames averaged for cup coordinates (default 5; 1 disables averaging); grid checks use raw aligned depth")
+                        help="Depth samples for ordinary scans (default 5). Between-cup checks use 3 plus 2 on disagreement.")
     parser.add_argument("--camera-z", dest="camera_z", action="store_true", default=True,
                         help="Use measured cup-base Z minus 30 mm for picking, 40 mm minimum (DEFAULT)")
     parser.add_argument("--fixed-z", dest="camera_z", action="store_false",

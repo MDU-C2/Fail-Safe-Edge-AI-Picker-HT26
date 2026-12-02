@@ -41,6 +41,22 @@ class CapturePlacementTests(unittest.TestCase):
                                       placing_grid=self.grid, scan_observations=3)
         self.frames = [self.frame(sequence) for sequence in (10, 11, 12)]
         self.camera.capture.side_effect = self.frames
+        # These fixtures isolate placement geometry from temporal acquisition.
+        # Exact adaptive samples and segmentation reuse have their own tests.
+        adaptive = patch("picker_workflow.capture_adaptive_samples", side_effect=self.adaptive_samples)
+        self.adaptive_capture = adaptive.start()
+        self.addCleanup(adaptive.stop)
+        agreement = patch("picker_workflow.needs_more_depth", return_value=False)
+        self.depth_agreement = agreement.start()
+        self.addCleanup(agreement.stop)
+
+    @staticmethod
+    def adaptive_samples(camera):
+        rgb, depth, metadata = camera.capture(timeout_s=10)
+        frame = copy.deepcopy(metadata)
+        frame["depth_sampling"] = {"count": 3,
+                                   "sequences": list(range(frame["sequence"] - 2, frame["sequence"] + 1))}
+        return rgb, depth, frame, (depth, depth, depth)
 
     @staticmethod
     def frame(sequence):
@@ -217,7 +233,7 @@ class CapturePlacementTests(unittest.TestCase):
     def test_between_cups_uses_one_fresh_depth_burst_without_grid_or_reference_access(self):
         self.service.capture("scan")
         self.camera.capture.reset_mock(side_effect=True)
-        self.camera.capture.side_effect = [self.frame(sequence) for sequence in (20, 21, 22)]
+        self.camera.capture.side_effect = [self.frame(22)]
         self.camera.capture_latest = Mock(side_effect=AssertionError("Cached image reused"))
         self.detector.analyse.reset_mock()
         self.store.save_capture.reset_mock()
@@ -228,10 +244,12 @@ class CapturePlacementTests(unittest.TestCase):
                 patch.object(self.service.placement_vision, "assess", side_effect=AssertionError("Grid assessment")), \
                 patch.object(self.service.placement_vision, "draw", side_effect=AssertionError("Grid drawing")):
             result, _ = self.service.capture("between_cups")
-        self.assertEqual(self.camera.capture.call_count, 3)
+        self.camera.capture.assert_called_once()
         self.camera.capture_latest.assert_not_called()
         self.detector.analyse.assert_called_once()
         self.assertEqual(result["frame"]["depth_sampling"]["sequences"], [20, 21, 22])
+        self.assertEqual(self.depth_agreement.call_args.kwargs["locations"],
+                         self.service._source_grid_geometry["locations"])
         self.assertNotIn("placement_observation", result)
         self.store.save_capture.assert_called_once()
         self.assertEqual(self.store.save_capture.call_args.args[-1], "between_cups")
@@ -289,7 +307,7 @@ class CapturePlacementTests(unittest.TestCase):
                 service = CaptureService(self.camera, self.detector, self.store, "offline.pt",
                                          placing_grid=self.grid, depth_frames=3,
                                          scan_observations=observation_count)
-                frames = [self.frame(sequence) for sequence in range(20, 20 + observation_count * 3)]
+                frames = [self.frame(22)]
                 self.camera.capture.reset_mock(side_effect=True)
                 self.camera.capture.side_effect = frames
                 self.camera.capture_latest = Mock(side_effect=AssertionError("Cached pre-motion image reused"))
@@ -298,16 +316,20 @@ class CapturePlacementTests(unittest.TestCase):
                 before, snapshot = self.grid.path.read_bytes(), self.grid.snapshot()
                 with patch.object(service.placement_vision, "assess", wraps=service.placement_vision.assess) as assess:
                     result, _ = service.capture("between_cups_grid")
-                self.assertEqual(self.camera.capture.call_count, observation_count * 3)
+                self.camera.capture.assert_called_once()
                 self.camera.capture_latest.assert_not_called()
                 self.assertTrue(all(call.kwargs.get("timeout_s", 0) > 0 for call in self.camera.capture.call_args_list))
-                self.assertEqual(self.detector.analyse.call_count, observation_count)
-                self.assertEqual(assess.call_count, observation_count)
+                self.detector.analyse.assert_called_once()
+                assess.assert_called_once()
                 for index, call in enumerate(assess.call_args_list):
-                    self.assertIs(call.args[0], frames[3 * index + 2][1], "Grid must use latest raw aligned depth")
+                    self.assertIs(call.args[0], frames[index][1], "Grid must use original matched raw depth")
                 observation = result["placement_observation"]
-                self.assertEqual(observation["frame_count"], observation_count)
-                self.assertEqual(observation["frame_sequences"], list(range(22, 20 + observation_count * 3, 3)))
+                self.assertEqual(observation["frame_count"], 1)
+                self.assertEqual(observation["frame_sequences"], [22])
+                self.assertEqual(self.depth_agreement.call_args.kwargs["locations"], snapshot["locations"])
+                self.assertEqual(self.depth_agreement.call_args.kwargs["cell_size"],
+                                 snapshot.get("cell_size_mm", service._default_grid_cell_size))
+                self.assertEqual(self.depth_agreement.call_args.kwargs["offset"], self.calibration.offset)
                 self.assertEqual(observation["grid_snapshot"], snapshot)
                 self.assertEqual([slot["state"] for slot in observation["slots"]], ["clear"] * 3)
                 self.assertFalse(observation["applied"])
@@ -458,7 +480,7 @@ class CapturePlacementTests(unittest.TestCase):
             depth[mask] = 900
             frames.append((rgb, depth, frame))
         self.camera.capture.side_effect = frames
-        result, _ = service.capture("between_cups_grid")
+        result, _ = service.capture("scan")
         self.assertEqual(result["cups"], [])
         self.assertEqual(result["placement_observation"]["slots"][1]["cup_count"], 1)
         self.assertEqual(result["placement_observation"]["slots"][1]["assigned_cups"][0]["object_indices"], [1])

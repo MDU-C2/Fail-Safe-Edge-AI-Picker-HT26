@@ -105,6 +105,37 @@ class CameraClientTests(unittest.TestCase):
         session = Session(responses, events)
         return CameraClient("http://offline.invalid/api/v1/", {"Authorization": "Bearer test"}, session), session
 
+    def test_depth_only_reads_one_advancing_frame_without_requesting_rgb(self):
+        events = []
+        replies = [status(), status(), status(11), frame("depth", events=events)]
+        client, _ = self.client(replies, events)
+        raw, meta = client.capture_depth_raw()
+        self.assertEqual(raw, replies[-1].body)
+        self.assertEqual(meta["sequence"], 11)
+        self.assertEqual(events, ["get:status", "get:status", "get:status", "get:depth", "body:depth"])
+        self.assertTrue(all(reply.closed for reply in replies))
+
+    def test_extending_burst_accepts_an_already_published_newer_pair(self):
+        replies = [status(15), frame("rgb", sequence=15), frame("depth", sequence=15)]
+        client, session = self.client(replies)
+        _, _, frame_info = client.capture_raw(after_sequence=12)
+        self.assertEqual(frame_info["sequence"], 15)
+        self.assertEqual(len(session.calls), 3)
+        self.assertTrue(all(reply.closed for reply in replies))
+
+    def test_depth_only_rejects_malformed_or_oversized_frame_and_releases_it(self):
+        for response, dims in ((frame("depth", body=b"x"), None),
+                               (frame("depth", **{"X-Pixel-Format": "BGR888p"}), None),
+                               (frame("depth"), (1, 1))):
+            with self.subTest(headers=response.headers, dims=dims):
+                replies = [status(), status(11), response]
+                client, session = self.client(replies)
+                client.max_dimensions = dims
+                with self.assertRaises(CameraError):
+                    client.capture_depth_raw()
+                self.assertEqual(len(session.calls), 3)
+                self.assertTrue(all(reply.closed for reply in replies))
+
     def test_reads_both_headers_before_payloads_and_decodes_little_endian(self):
         events = []
         responses = [status(), status(11), frame("rgb", events=events), frame("depth", events=events)]
