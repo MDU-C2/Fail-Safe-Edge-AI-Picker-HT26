@@ -178,8 +178,10 @@ class TerminalSmoothHandoverTests(unittest.TestCase):
 
         gateway.gates["left_handover"].set()
         self.assert_started(gateway, "right_grip")
-        self.assertFalse(gateway.started["left_release"].is_set())
+        self.assertFalse(gateway.started["left_release"].is_set())   # the right grips first
+        self.assertFalse(gateway.started["left_clear"].is_set())
         gateway.gates["right_grip"].set()
+        self.assert_started(gateway, "left_release")
         self.assert_started(gateway, "left_clear")
         self.assert_started(gateway, "right_lower")
         gateway.gates["right_lower"].set()

@@ -40,6 +40,7 @@ MIN_MARGIN_MM = 10.0              # smallest opening tried in a tight spot
 MARGIN_STEP_MM = 5.0
 JAW_RADIUS_MM = 10.0              # a jaw seen from above, as a circle (finger about 20 mm wide) - MEASURE
 TAPER_MM = 10.0                   # other cups are wider at jaw height than at the base - MEASURE
+PIN_RADIUS_MM = 3.0               # a tray pin head seen from above (wire + a little) - MEASURE
 DEFAULT_DIAMETER_MM = 75.0        # when a cup has no measured diameter
 ANGLE_STEP_DEG = 1
 MIN_GAP_MM = 5.0                  # a grip is safe when every gap is at least this
@@ -151,9 +152,10 @@ def _wall_lines(cup, walls):
     return lines
 
 
-def clearance(cup, cups, angle_deg, margin_mm=MAX_MARGIN_MM, walls=()):
-    """Smallest gap (mm) between either jaw and another cup still on the table or a tray edge,
-    using the physically commanded gap, including stroke limits and rounding."""
+def clearance(cup, cups, angle_deg, margin_mm=MAX_MARGIN_MM, walls=(), pins=()):
+    """Smallest gap (mm) between either jaw and another cup still on the table, a tray edge
+    or a tray pin head (pins: (x, y) points), using the physically commanded gap, including
+    stroke limits and rounding."""
     opening = left_gripper_gap(_requested_aperture(cup, margin_mm))
     reach = opening / 2 + JAW_RADIUS_MM      # cup centre -> jaw centre
     t = math.radians(angle_deg)
@@ -168,6 +170,8 @@ def clearance(cup, cups, angle_deg, margin_mm=MAX_MARGIN_MM, walls=()):
                       - (_diameter(o) + TAPER_MM) / 2 - JAW_RADIUS_MM)
         for a, b, c in lines:
             gap = min(gap, a * jx + b * jy + c - JAW_RADIUS_MM)
+        for px, py in pins:
+            gap = min(gap, math.hypot(jx - px, jy - py) - PIN_RADIUS_MM - JAW_RADIUS_MM)
     return gap
 
 
@@ -177,7 +181,7 @@ def _angle_gap(a, b):
     return min(d, 180 - d)
 
 
-def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
+def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None, pins=()):
     """Best jaw axis angle for this cup.
 
     Returns {"angle", "rz", "clearance", "margin", "safe"}: angle in -90..89 degrees,
@@ -187,7 +191,8 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
     preferred_deg: kept when safe (e.g. the handle angle), else the tie-breaker; default 0.
     allowed: (angle, tolerance) from tray.grip_rule - only angles within tolerance of it are
     tried (pins: across the row, edge: parallel to the wall); a preferred angle outside it is
-    replaced by the rule's angle."""
+    replaced by the rule's angle.
+    pins: tray pin heads (x, y), obstacles for the jaws like the walls."""
     if preferred_deg is None:
         preferred_deg = 0.0
     preferred_deg = (preferred_deg + 90) % 180 - 90
@@ -200,10 +205,10 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None):
     best = None
     margin = MAX_MARGIN_MM
     while margin >= MIN_MARGIN_MM - 1e-9:
-        if clearance(cup, cups, preferred_deg, margin, walls) >= MIN_GAP_MM:
-            best = (preferred_deg, clearance(cup, cups, preferred_deg, margin, walls), margin)
+        if clearance(cup, cups, preferred_deg, margin, walls, pins) >= MIN_GAP_MM:
+            best = (preferred_deg, clearance(cup, cups, preferred_deg, margin, walls, pins), margin)
             break
-        gaps = [(clearance(cup, cups, a, margin, walls), a) for a in angles]
+        gaps = [(clearance(cup, cups, a, margin, walls, pins), a) for a in angles]
         top = max(g for g, _ in gaps)
         angle = min((a for g, a in gaps if g >= top - 1e-6), key=lambda a: _angle_gap(a, preferred_deg))
         if best is None or top > best[1]:
@@ -244,16 +249,20 @@ def set_web_grips(cups, walls=(), tray=None):
     opens them to diameter + margin (smaller in a tight spot). Sets cup["rz"],
     cup["aperture"] (None stays None = fully open), cup["grip_clearance"], cup["grip_safe"],
     cup["grip_rule"] ("pins", "edge" or None).
-    tray (tray.json): its walls are obstacles, and tray.grip_rule limits the angle on a pin
-    row (jaws across the row) or near a wall (jaws parallel to it)."""
-    from tray import grip_rule, walls as tray_walls
+    tray (tray.json): its walls and the pin heads outside the cup's base are obstacles for
+    the jaws (a pin under the cup is not: the pins rule turns the jaws across its row), and
+    tray.grip_rule limits the angle on a pin (jaws across the row) or near a wall (parallel)."""
+    from tray import grip_rule, pin_heads, pins_under, walls as tray_walls
     walls = tuple(walls) + tray_walls(tray)
+    pins = pin_heads(tray)
     on_table = [cup for cup in cups if _on_table(cup)]
     for cup in on_table:
         cup["neighbour_count"] = web_neighbours(cup, on_table)
         rule = grip_rule(cup, tray)
         allowed = (rule["angle"], rule["tolerance"]) if rule else None
-        grip = grip_angle(cup, on_table, walls, _preferred(cup), allowed)
+        under = {tuple(map(float, pin)) for _, pin in pins_under(cup, tray)} if tray else set()
+        grip = grip_angle(cup, on_table, walls, _preferred(cup), allowed,
+                          [pin for pin in pins if pin not in under])
         cup["grip_rule"] = rule["rule"] if rule else None
         cup["rz"] = grip["rz"]
         cup["aperture"] = _requested_aperture(cup, grip["margin"])
