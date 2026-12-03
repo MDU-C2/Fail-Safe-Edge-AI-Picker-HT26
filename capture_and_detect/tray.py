@@ -42,6 +42,13 @@ def walls(tray):
     return tuple((corners[i], corners[(i + 1) % len(corners)]) for i in range(len(corners)))
 
 
+def pin_heads(tray):
+    """Every measured pin head (x, y), the jaws' obstacles in pick_order.clearance."""
+    if not tray:
+        return ()
+    return tuple((float(p[0]), float(p[1])) for row in tray.get("pin_rows", ()) for p in row.get("pins", ()))
+
+
 def _axis_angle(start, end):
     """Direction of a segment as a jaw axis angle, -90..89."""
     angle = math.degrees(math.atan2(end[1] - start[1], end[0] - start[0]))
