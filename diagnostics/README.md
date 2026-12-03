@@ -29,9 +29,9 @@ because MSYS turns `/robot/...` into a Windows path.
 
 | Command | What it does |
 |---|---|
-| `watch` (default) | Full-screen dashboard, polled every `--interval` s (default 2): health, camera (frame age, fps, sizes, intrinsics), robot controller (motors, mode, RAPID, per-arm RWS job status, legacy socket), arm poses (x y z, rx ry rz as in `OrientZYX`, configuration, gripper opening), control lease holder and expiry, stored calibration, RAPID tasks and modules, and the live event log. An event brings the next poll forward. Ctrl+C quits. |
+| `watch` (default) | Full-screen dashboard, polled every `--interval` s (default 2): health, camera (frame age, fps, sizes, intrinsics, distortion), robot controller (motors, mode, RAPID, per-arm RWS job status, motion queue, gateway watchdog, legacy socket), arm poses (x y z, rx ry rz as in `OrientZYX`, configuration, gripper opening), control lease holder and expiry, stored calibration, RAPID tasks and modules, and the live event log. An event brings the next poll forward. Ctrl+C quits. |
 | `status` | One snapshot of the same panels. Exit code 0 = `ok`, 1 = `degraded`, 2 = gateway unreachable, so it can be used in scripts. `--json` prints the raw results. |
-| `events` | Streams events (`--events` names or prefixes, default all families; `--json` for one raw message per line). |
+| `events` | Streams events (`--events` names or prefixes, default all families including `robot.queue`; a gateway that does not know a family (the legacy Python gateway has no `robot.queue`) rejects it and the tool subscribes again without it; `--json` for one raw message per line). |
 | `get PATH [key=value ...]` | One GET below the API base with the diagnostics identity, printing the JSON. |
 
 Global options: `--url` (or `GATEWAY_URL`), `--target local|pi|lynx`,
@@ -68,12 +68,17 @@ python diagnostics/gateway_diag.py --target lynx events --events control robot.s
 ## What it polls
 
 `/health` (no auth) first. If the gateway answers, `/control`,
-`/camera/status`, `/robot/status` and `/calibration` follow in parallel.
+`/camera/status`, `/robot/status`, `/calibration` and `/robot/rws/queue` (the motion
+queue, gateway state, so read with or without a controller) follow in
+parallel.
 `/robot/rapid`, `/robot/arms`, `/robot/arms/{arm}/gripper` and
 `/robot/rws/status?arm=` follow only while `/health` reports the robot
 controller reachable, so a controller that is off the network costs
 one fast probe per poll instead of a timeout per endpoint.
-`/camera/intrinsics` is fetched once. The lease expiry is shown against
+The gateway watchdog (heartbeat, arms it sent home) comes from
+`/health`. `/camera/intrinsics` and `/camera/distortion` are fetched
+once; the distortion shows "none (undistorted)" when the gateway
+undistorts the RGB itself. The lease expiry is shown against
 the gateway's clock (from the HTTP `Date` header), so a Pi or Lynx with
 a wrong clock still shows the right countdown, to within a second.
 
