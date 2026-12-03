@@ -28,7 +28,7 @@ def handle(*, x=540, y=100, **extra):
 def observe(objects, *, offset=(0, 0, 0)):
     return build_inventory(objects, capture_id="same-frame", frame={"sequence": 7},
                            calibration_id="cal", gateway="http://offline.invalid/api/v1",
-                           images={}, model={}, tag_offset=offset)
+                           images={}, model={}, tag_offset=offset, tray={})   # handle tests: no tray (tray rules in test_tray_grips)
 
 
 class GripGeometryTests(unittest.TestCase):

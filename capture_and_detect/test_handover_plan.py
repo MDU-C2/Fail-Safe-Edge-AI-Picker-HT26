@@ -29,9 +29,10 @@ class HandoverPlanTests(unittest.TestCase):
                               ("grip_cup", "left_handover"), ("right_via", "left_handover"),
                               ("grip_cup", "right_beside"), ("right_via", "right_beside"),
                               ("left_handover", "right_open"), ("right_beside", "right_open"),
-                              ("right_open", "right_take"), ("right_take", "right_grip"),
-                              ("right_grip", "left_release"),
-                              ("left_release", "left_clear"), ("left_release", "right_lower"),
+                              ("right_open", "right_take"),
+                              # 2026-12-02: left open and right grip start together after right_take
+                              ("right_grip", "left_release"), ("right_take", "right_grip"),
+                              ("right_grip", "left_clear"), ("left_release", "right_lower"),
                               ("left_clear", "left_park"),
                               ("right_retreat", "left_park"),
                               ("left_clear", "right_retreat"), ("right_lower", "right_retreat"),
@@ -43,17 +44,27 @@ class HandoverPlanTests(unittest.TestCase):
         self.assertTrue(all(job["body"]["wait"] is True for job in jobs))
         for name, arm, action in (("right_open_start", "right", "open"),
                                   ("left_open", "left", "open"), ("grip_cup", "left", "grip"),
-                                  ("right_open", "right", "open"), ("right_grip", "right", "grip"),
+                                  ("right_grip", "right", "grip"),
                                   ("left_release", "left", "open"),
                                   ("right_open_after_clear", "right", "open")):
             self.assertEqual(by_name[name]["endpoint"], "/robot/rws/gripper")
             self.assertEqual(by_name[name]["body"], {"arm": arm, "action": action, "wait": True})
+        # 2026-12-02: the right opens only half way before the take (faster grip).
+        self.assertEqual(by_name["right_open"]["endpoint"], "/robot/rws/gripper")
+        self.assertEqual(by_name["right_open"]["body"],
+                         {"arm": "right", "action": "move", "position": 12.5, "wait": True})
         self.assertEqual(by_name["right_release"]["endpoint"], "/robot/rws/gripper")
         self.assertEqual(by_name["right_release"]["body"],
                          {"arm": "right", "action": "move", "position": 12, "wait": True})
         self.assertEqual([job["name"] for job in jobs if job["body"].get("action") == "grip"],
                          ["grip_cup", "right_grip"])
         self.assertEqual(jobs[-1]["name"], "right_open_after_clear")
+
+    def test_right_grips_first_then_left_opens(self):
+        # 2026-12-02: the right grips first; the left opens only after the right has gripped.
+        by_name = {job["name"]: job for job in self.plan()}
+        self.assertEqual(by_name["right_grip"]["after"], ["right_take"])
+        self.assertEqual(by_name["left_release"]["after"], ["left_handover", "right_grip"])
 
     def test_smooth_branch_geometry_and_local_linear_segments(self):
         # Literal flange targets from the upstream blended approach/parking
