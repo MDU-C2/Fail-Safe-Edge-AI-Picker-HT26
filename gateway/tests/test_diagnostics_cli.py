@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
+from gateway.tests import support
 from gateway.tests.support import Gateway, token_for
 
 
@@ -93,6 +94,17 @@ def test_collect_reads_every_endpoint_as_diagnostics(
     assert results["calibration"].status in (200, 404)
 
     #
+    # The motion queue is gateway state, read even without a
+    # controller; the legacy Python gateway has no queue (404).
+    #
+    if support.implementation == "cpp":
+        assert results["queue"].ok, results["queue"]
+        assert results["queue"].data["state"] == "idle"
+
+    else:
+        assert results["queue"].status == 404
+
+    #
     # The mock gateways point RWS at a closed port, so the
     # RWS-backed endpoints are skipped rather than timed out.
     #
@@ -123,6 +135,7 @@ def test_status_json_and_exit_code(
     assert completed.returncode == 1, completed.stderr
     assert report["health"]["data"]["status"] == "degraded"
     assert report["intrinsics"]["status"] == 200
+    assert report["distortion"]["status"] == (200 if support.implementation == "cpp" else 404)
 
 
 def test_status_dashboard_renders(
@@ -203,8 +216,22 @@ def test_event_feed_receives_events(
             assert time.monotonic() < deadline, types()
             time.sleep(0.05)
 
-        assert types()[0] == "subscription.updated"
         assert "control.acquired" in types()
+
+        #
+        # The legacy Python gateway has no robot.queue: it rejects the
+        # first subscription, and the feed subscribes again without it.
+        #
+        updated = next(event.message for event in feed.events_received if event.message["type"] == "subscription.updated")
+
+        if support.implementation == "cpp":
+            assert types()[0] == "subscription.updated"
+            assert "robot.queue" in updated["data"]["events"]
+
+        else:
+            assert types()[:2] == ["subscription.rejected", "subscription.updated"]
+            assert "robot.queue" not in updated["data"]["events"]
+            assert "control" in updated["data"]["events"]
 
         text = render(diag.events_panel(feed, "development", 12))
 
@@ -344,7 +371,32 @@ def test_controller_panels_render() -> None:
                     "operation_mode": "AUTO",
                     "rapid_execution_state": "running",
                     "move_in_progress": True,
+                    "queue_state": "running",
+                    "watchdog": {
+                        "enabled": True,
+                        "timeout_seconds": 5,
+                        "connected": True,
+                        "auto_home": {"left": False, "right": True},
+                        "error": None,
+                    },
                 },
+            }
+        ),
+        "queue": ok(
+            {
+                "state": "running",
+                "owner": "primary",
+                "length": 3,
+                "step": 1,
+                "cancel_requested": False,
+                "message": None,
+                "started_at": "2026-12-03T09:00:00Z",
+                "finished_at": None,
+                "steps": [
+                    {"name": "approach", "type": "move", "arm": "left", "group": None, "state": "done", "message": "DONE"},
+                    {"name": "pick", "type": "path", "arm": "left", "group": None, "state": "running", "message": None},
+                    {"name": "close", "type": "gripper", "arm": "left", "group": None, "state": "pending", "message": None},
+                ],
             }
         ),
         "arms": ok({"left": pose(400.0), "right": pose(450.0)}),
@@ -372,6 +424,47 @@ def test_controller_panels_render() -> None:
     assert "BUSY" in text and "DONE" in text
     assert "motoron" in text and "AUTO" in text
     assert "LeftArm, SharedVars" in text
+    assert "step 2/3" in text and "pick (path, left)" in text and "by primary" in text
+    assert "heartbeat yes" in text and "auto-homed right" in text
+
+
+def test_queue_watchdog_and_distortion_texts() -> None:
+    assert diag.queue_text({"state": "idle", "steps": []}).plain == "idle"
+
+    failed = diag.queue_text(
+        {
+            "state": "failed",
+            "length": 2,
+            "step": 0,
+            "steps": [{"name": "approach", "type": "move", "arm": "right"}],
+        }
+    )
+
+    assert failed.plain == "failed  step 1/2  approach (move, right)"
+
+    assert diag.watchdog_text({"enabled": False}).plain == "off"
+    assert "heartbeat no" in diag.watchdog_text({"enabled": True, "timeout_seconds": 5, "connected": False}).plain
+
+    assert "none (undistorted)" in diag.distortion_text({"model": "perspective", "coefficients": [0.0] * 14}).plain
+    assert "k1 -0.25" in diag.distortion_text({"model": "perspective", "coefficients": [-0.25, 0.1] + [0.0] * 12}).plain
+
+
+def test_unknown_event_families_are_dropped() -> None:
+    rejected = {
+        "type": "subscription.rejected",
+        "data": {"events": [{"event": "robot.queue", "reason": "unknown_event"}]},
+    }
+
+    assert diag.without_unknown_events(rejected, ["control", "robot.queue"]) == ["control"]
+
+    #
+    # Nothing to gain: a forbidden family, or nothing left.
+    #
+    forbidden = {"type": "subscription.rejected", "data": {"events": [{"event": "control", "reason": "forbidden"}]}}
+
+    assert diag.without_unknown_events(forbidden, ["control"]) is None
+    assert diag.without_unknown_events(rejected, ["robot.queue"]) is None
+    assert diag.without_unknown_events({"type": "subscription.updated"}, ["control"]) is None
 
 
 def test_dashboard_shows_both_arms() -> None:

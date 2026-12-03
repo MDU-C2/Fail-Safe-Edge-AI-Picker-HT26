@@ -80,14 +80,18 @@ ARMS = ("left", "right")
 ARMS_PANEL_HEIGHT = 4 + len(ARMS)
 
 #
-# Every event family in gateway/events/permissions.py; diagnostics
-# may subscribe to all of them.
+# Every event family in EVENT_PERMISSIONS of the C++ gateway
+# (gateway/cpp/src/events/routes.cpp); diagnostics may subscribe to all
+# of them. A gateway without one (the legacy Python gateway has no
+# robot.queue) rejects it as unknown_event, and the feed subscribes
+# again without it.
 #
 EVENT_FAMILIES = [
     "control",
     "robot.status",
     "robot.error",
     "robot.rapid",
+    "robot.queue",
     "camera.status",
     "calibration",
 ]
@@ -98,6 +102,8 @@ EVENT_STYLES = {
     "robot.error": "bold red",
     "robot.status": "green",
     "robot.rapid": "magenta",
+    "robot.queue.failed": "bold red",
+    "robot.queue": "bright_green",
     "camera.status": "yellow",
     "calibration": "blue",
     "subscription": "dim",
@@ -223,7 +229,30 @@ class Gateway:
         return "ws://" + self.url.removeprefix("http://") + "/events"
 
 
+def without_unknown_events(
+    message: dict,
+    events: list[str],
+) -> list[str] | None:
+    """
+    After a subscription.rejected reply: the requested events minus
+    those the gateway does not know, to subscribe again with, or None
+    when that would not help (nothing unknown, or nothing left).
+    """
+
+    if message.get("type") != "subscription.rejected":
+        return None
+
+    rejected = (message.get("data") or {}).get("events") or []
+    unknown = {entry.get("event") for entry in rejected if entry.get("reason") == "unknown_event"}
+    remaining = [event for event in events if event not in unknown]
+
+    return remaining if unknown and remaining else None
+
+
 def short_error(error: Exception) -> str:
+    if isinstance(error, requests.ConnectTimeout):
+        return "unreachable (connect timed out)"
+
     text = str(error)
 
     for marker in ("Failed to establish a new connection: ", "Read timed out", "Connection refused"):
@@ -243,7 +272,8 @@ def collect(
     """
     One round of every read-only endpoint. RWS-backed endpoints are
     skipped while /health says the controller is unreachable, so a
-    dead controller costs one probe instead of six timeouts.
+    dead controller costs one probe instead of six timeouts. The
+    motion queue is the gateway's own state, so it is always read.
     """
 
     results = {"health": gateway.get("/health")}
@@ -256,6 +286,7 @@ def collect(
         "camera": ("/camera/status", None),
         "robot": ("/robot/status", None),
         "calibration": ("/calibration", None),
+        "queue": ("/robot/rws/queue", None),
     }
 
     controller = (results["health"].data or {}).get("robot_controller") or {}
@@ -403,6 +434,7 @@ class View:
     """What the dashboard remembers between polls."""
 
     intrinsics: Result | None = None
+    distortion: Result | None = None
     previous_sequence: tuple[int, float] | None = None
     fps: float | None = None
     polled_at: datetime | None = None
@@ -543,6 +575,14 @@ def camera_panel(
     elif intrinsics is not None:
         table.add_row("intrinsics", failure(intrinsics))
 
+    distortion = view.distortion
+
+    if distortion is not None and distortion.ok:
+        table.add_row("distortion", distortion_text(distortion.data or {}))
+
+    elif distortion is not None and distortion.status != 404:
+        table.add_row("distortion", failure(distortion))
+
     error = health.get("error") or status.get("error")
 
     if error:
@@ -644,6 +684,24 @@ def robot_panel(
         elif job is not None:
             table.add_row(f"job {arm}", failure(job))
 
+    queue = results.get("queue")
+
+    if queue is not None and queue.ok:
+        table.add_row("queue", queue_text(queue.data or {}))
+
+        message = (queue.data or {}).get("message")
+
+        if message and (queue.data or {}).get("state") in ("failed", "cancelled"):
+            table.add_row("", Text(str(message), style="red"))
+
+    elif queue is not None and queue.status != 404:
+        table.add_row("queue", failure(queue))
+
+    watchdog = controller.get("watchdog")
+
+    if watchdog is not None:
+        table.add_row("watchdog", watchdog_text(watchdog))
+
     legacy = results.get("robot")
 
     if legacy is not None and legacy.ok:
@@ -665,6 +723,77 @@ def robot_panel(
         title_align="left",
         border_style="green" if controller.get("ok") else "red",
     )
+
+
+def distortion_text(
+    distortion: dict,
+) -> Text:
+    """The camera model and k1 k2 p1 p2 k3; all zeros means /camera/rgb is undistorted already."""
+
+    coefficients = distortion.get("coefficients") or []
+    model = str(distortion.get("model", "?"))
+
+    if not any(coefficients):
+        return Text(f"{model}, none (undistorted)", style="green")
+
+    names = ("k1", "k2", "p1", "p2", "k3")
+
+    return Text(
+        model + "  " + " ".join(f"{name} {value:.4g}" for name, value in zip(names, coefficients)),
+        style="yellow",
+    )
+
+
+def queue_text(
+    queue: dict,
+) -> Text:
+    """GET /robot/rws/queue in one line: state, step, its name and arm, owner."""
+
+    state = queue.get("state")
+    text = state_text(state, good=("idle", "done", "running"), bad=("failed", "cancelled"))
+    steps = queue.get("steps") or []
+    step = queue.get("step")
+
+    if state == "idle" or not steps:
+        return text
+
+    text.append(f"  step {'-' if step is None else step + 1}/{queue.get('length', len(steps))}", style="white")
+
+    if step is not None and 0 <= step < len(steps):
+        current = steps[step]
+        text.append(f"  {current.get('name')} ({current.get('type')}, {current.get('arm')})", style="white")
+
+    if queue.get("owner"):
+        text.append(f"  by {queue['owner']}", style="dim")
+
+    if queue.get("cancel_requested") and state == "running":
+        text.append("  cancelling", style="yellow")
+
+    return text
+
+
+def watchdog_text(
+    watchdog: dict,
+) -> Text:
+    """/health's robot_controller.watchdog: heartbeat on or off, and arms sent home by it."""
+
+    if not watchdog.get("enabled"):
+        return Text("off", style="dim")
+
+    text = Text.assemble(
+        f"{watchdog.get('timeout_seconds')} s  heartbeat ",
+        yes_no(watchdog.get("connected")),
+    )
+
+    homed = [arm for arm, value in (watchdog.get("auto_home") or {}).items() if value]
+
+    if homed:
+        text.append(f"  auto-homed {', '.join(homed)}", style="yellow")
+
+    if watchdog.get("error"):
+        text.append(f"  {watchdog['error']}", style="red")
+
+    return text
 
 
 def arms_panel(
@@ -823,6 +952,12 @@ class EventFeed:
                         self.events_received.append(ReceivedEvent(datetime.now(timezone.utc), message))
                         self.wake.set()
 
+                        remaining = without_unknown_events(message, self.events)
+
+                        if remaining is not None:
+                            self.events = remaining
+                            websocket.send(json.dumps({"action": "subscribe", "events": remaining}))
+
             except InvalidStatus as error:
                 self.state = f"refused (HTTP {error.response.status_code}: missing or unknown token, or unknown --client)"
 
@@ -931,6 +1066,7 @@ def command_status(
 
     if results["health"].ok:
         results["intrinsics"] = gateway.get("/camera/intrinsics")
+        results["distortion"] = gateway.get("/camera/distortion")
 
     if args.json:
         print(json.dumps({name: result.to_json() for name, result in results.items()}, indent=2))
@@ -938,6 +1074,7 @@ def command_status(
 
     view = View(
         intrinsics=results.get("intrinsics"),
+        distortion=results.get("distortion"),
         polled_at=datetime.now(timezone.utc),
         poll_ms=(time.monotonic() - started) * 1000,
     )
@@ -1072,11 +1209,15 @@ def command_watch(
 
                 if health.ok:
                     #
-                    # Intrinsics are fixed per camera connection; fetch
-                    # them until they arrive, then keep them.
+                    # Intrinsics and distortion are fixed per camera
+                    # connection; fetch them until they arrive (or the
+                    # gateway says it has no such route), then keep them.
                     #
                     if view.intrinsics is None or not view.intrinsics.ok:
                         view.intrinsics = gateway.get("/camera/intrinsics")
+
+                    if view.distortion is None or not (view.distortion.ok or view.distortion.status == 404):
+                        view.distortion = gateway.get("/camera/distortion")
 
                     mode = (health.data or {}).get("security_mode")
 
@@ -1138,12 +1279,19 @@ def command_events(
             websocket.send(json.dumps({"action": "subscribe", "events": args.events}))
             console.print(f"[dim]connected to {url}, subscribed to {' '.join(args.events)}[/dim]")
 
+            events = args.events
+
             for raw in websocket:
+                message = json.loads(raw)
+                remaining = without_unknown_events(message, events)
+
+                if remaining is not None:
+                    events = remaining
+                    websocket.send(json.dumps({"action": "subscribe", "events": remaining}))
+
                 if args.json:
                     print(raw, flush=True)
                     continue
-
-                message = json.loads(raw)
                 event_type = str(message.get("type", "?"))
 
                 line = Text()
