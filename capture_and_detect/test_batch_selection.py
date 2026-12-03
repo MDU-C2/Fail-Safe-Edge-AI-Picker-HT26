@@ -254,7 +254,10 @@ class BatchSelectionTests(unittest.TestCase):
         self.assertEqual(self.robot.jobs[-1]["name"], "right_grip")
         self.assertEqual(sum(job["name"] == "grip_cup" for job in self.robot.jobs), 1)
         self.assertFalse(any(job["endpoint"].endswith("/home") for job in self.robot.jobs))
-        self.assertNotIn("left_release", [job["name"] for job in self.robot.jobs])
+        names = [job["name"] for job in self.robot.jobs]
+        self.assertEqual(names[-2:], ["right_take", "right_grip"])   # the left opens only after right_grip
+        self.assertNotIn("left_release", names)
+        self.assertNotIn("left_clear", names)
         self.assertTrue(self.session.motion_uncertain)
         for place in self.locations():
             self.assertTrue(place["occupied"])
