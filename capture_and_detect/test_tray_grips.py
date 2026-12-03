@@ -83,6 +83,22 @@ class TrayGripTests(unittest.TestCase):
         self.assertGreaterEqual(clearance(target, [target], angle, target["aperture"] - 50,
                                           pins=pin_heads(tray)), 5)
 
+    def test_beside_a_pin_row_the_pins_win_over_a_neighbouring_cup(self):
+        # Scan 2026-12-03 08:13: cup 13 beside the right pin row, cup 9 next to it along the row.
+        # No angle clears both; the jaws used to go diagonal (rz 220) to 1 mm from the pins.
+        from pick_order import _angle_gap, clearance
+        from tray import pin_heads, pins_under
+        tray = load_tray()
+        target = cup(462.8, 219.9, diameter=60.6)
+        neighbour = cup(394.8, 228.4, diameter=69.0)
+        set_web_grips([target, neighbour], tray=tray)
+        angle = target["rz"] - 180
+        self.assertLessEqual(_angle_gap(angle, 0), 10)          # parallel to the row (along X)
+        under = {tuple(map(float, pin)) for _, pin in pins_under(target, tray)}
+        pins = [pin for pin in pin_heads(tray) if pin not in under]
+        self.assertGreaterEqual(clearance(target, [target], angle, target["aperture"] - 60.6,
+                                          walls(tray), pins), 10)
+
     def test_measured_tray_file_is_valid(self):
         tray = load_tray()
         self.assertIsNotNone(tray, f"{TRAY_FILE} missing")
