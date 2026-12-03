@@ -188,6 +188,14 @@ def test_queued_handover_preserves_parallel_separation_and_post_turnover_departu
     queue = plan_to_queue_steps(plan)
     groups = {step["name"]: int(step["group"][1:]) for step in queue}
 
+    # All managed roles send this exact partial-opening command. The cup
+    # remains held by the left until the right lane has finished its grip.
+    steps = {step["name"]: step for step in queue}
+    assert steps["right_open"]["body"] == {"arm": "right", "action": "move", "position": 12.5}
+    right_names = [step["name"] for step in queue if step["body"]["arm"] == "right"]
+    assert right_names.index("right_open") < right_names.index("right_take") < right_names.index("right_grip")
+    assert groups["left_release"] > groups["right_grip"]
+
     # The released arms separate together. The turnover cannot start until
     # BOTH clearances complete; the left's lateral movement must wait for it.
     assert groups["left_clear"] == groups["right_lower"] > groups["left_release"]

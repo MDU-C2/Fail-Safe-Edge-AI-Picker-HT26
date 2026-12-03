@@ -128,6 +128,10 @@ class RobotClient:
     def stop_requested(self):
         return self._stop_event.is_set()
 
+    def restore_stop(self):
+        """Restore a journalled Stop at startup. No stop request is in flight."""
+        self._stop_event.set()
+
     def latch_stop(self):
         """Inhibit further jobs immediately; no HTTP or motion lock is needed."""
         if not self._stop_event.is_set():

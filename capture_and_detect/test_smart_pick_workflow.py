@@ -72,12 +72,15 @@ def test_every_role_reorders_from_fresh_scene_after_each_complete_cup(rig, role,
     assert picked == [680, 500, 400]
     descents = [step['body']['points'][-1] for submission in submissions
                 for step in submission['steps'] if step['name'].endswith('_approach_cup')]
-    # The first cup follows the measured outer tray wall; the crowded middle
-    # cup uses the equivalent safe wrist angle, then the new cup is unobstructed.
-    assert [point['rz'] for point in descents] == [267, 270, 180]
+    # These workflow fixtures explicitly have no tray. The isolated first cup
+    # keeps the default axis; the crowded middle cup turns away from neighbours.
+    assert [point['rz'] for point in descents] == [180, 270, 180]
     openings = [step['body']['position'] for submission in submissions for step in submission['steps']
                 if step['name'].endswith('_left_open')]
     assert openings == [7.5, 7.5, 22.5]  # 50+40, 50+40, then newly observed 80+40 mm aperture.
+    take_openings = [step['body'] for submission in submissions for step in submission['steps']
+                     if step['name'].endswith('_right_open')]
+    assert take_openings == [{'arm': 'right', 'action': 'move', 'position': 12.5}] * 3
     assert observed_at == [('scan', 0), ('between_cups_grid', 1),
                            ('between_cups_grid', 2), ('between_cups_grid', 3)]
     assert rig.coordinator.state()['run']['phase'] == 'complete'

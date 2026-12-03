@@ -30,7 +30,7 @@ class HandoverPlanTests(unittest.TestCase):
                               ("grip_cup", "right_beside"), ("right_via", "right_beside"),
                               ("left_handover", "right_open"), ("right_beside", "right_open"),
                               ("right_open", "right_take"),
-                              # 2026-12-02: left open and right grip start together after right_take
+                              # The right must finish gripping before the left releases.
                               ("right_grip", "left_release"), ("right_take", "right_grip"),
                               ("right_grip", "left_clear"), ("left_release", "right_lower"),
                               ("left_clear", "left_park"),

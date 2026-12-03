@@ -329,8 +329,8 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
 
     Left approach/grip overlaps right preparation at R_VIA. Both finish before
     left lift/handover overlaps the right move beside it. Right opening waits
-    for both arrivals; once the right is at the take pose the left opens and the right
-    grips at the same time. After the
+    for both arrivals; once the right is at the take pose it grips, then the left
+    opens only after the right grip reports DONE. After the
     release the arms move straight apart: the left up out of the cup, the right
     down. The turnover waits until the left is up; only after the turnover does
     the left move on to LEFT_PARK. Placement completes before another cup starts.

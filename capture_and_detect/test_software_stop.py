@@ -192,6 +192,28 @@ class SoftwareStopTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         return RecoveryJournal(Path(directory.name) / "recovery.json")
 
+    def test_restart_preserves_operator_stop_without_reissuing_it(self):
+        for confirmed in (True, False):
+            with self.subTest(confirmed=confirmed):
+                journal = self.journal()
+                journal.begin({"action": "software_stop", "stopped": confirmed})
+                before = journal.path.read_bytes()
+                capture = Mock()
+                session = CupSession(capture, Mock(), self.client, "cal-1", recovery=journal)
+                self.assertTrue(session.stop_requested)
+                self.assertTrue(self.client.stop_requested)
+                self.assertTrue(session.motion_uncertain)
+                with self.assertRaises(SelectionError):
+                    session._check_stop()
+                with self.assertRaises(RobotCommandError):
+                    self.client.execute_jobs([job()])
+                capture.assert_not_called()
+                self.post.assert_not_called()
+                self.assertEqual(before, journal.path.read_bytes())
+                session.acknowledge_recovery()
+                self.assertFalse(session.stop_requested)
+                self.assertFalse(journal.required())
+
     def test_session_stop_failure_still_persists_recovery(self):
         journal = self.journal()
         session = self.session(recovery=journal)

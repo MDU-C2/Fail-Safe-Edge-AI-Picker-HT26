@@ -375,7 +375,7 @@ class CupSelectionTests(unittest.TestCase):
                     self.assertEqual(len(self.select(session, action="goto")), TRANSFER_JOB_COUNT)
                 self.assertEqual(capture.call_count, 1)
 
-    def test_failed_right_grip_stops_everything_after_the_left_release(self):
+    def test_failed_right_grip_prevents_left_release_and_any_automatic_home(self):
         # 2026-12-02: the right grips first; the left opens only after it, so it never opens here.
         robot = RobotDouble(RobotCommandError("right grip failed"), error_at="right_grip")
         session, capture, _, _ = self.session(robot=robot)

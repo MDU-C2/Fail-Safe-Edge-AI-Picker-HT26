@@ -1,10 +1,16 @@
 """Offline tests for the tray grip rules (tray.py + pick_order.set_web_grips)."""
 
 import json
+import math
+from types import SimpleNamespace
 import unittest
 
-from pick_order import set_web_grips
-from tray import TRAY_FILE, grip_rule, load_tray, walls
+from cup_commands import CupSession
+from cup_inventory import SelectionError, build_inventory
+from handover_plan import handover_jobs
+from pick_order import clearance, set_web_grips
+from tray import TRAY_FILE, grip_rule, load_tray, pin_heads, walls
+from test_grip_geometry import base, handle
 
 # A square tray 400..800 x -200..200 with one pin row along X at y = 0, a pin every 30 mm.
 TRAY = {"corners": [[400, -200], [400, 200], [800, 200], [800, -200]],
@@ -82,6 +88,39 @@ class TrayGripTests(unittest.TestCase):
         angle = target["rz"] - 180
         self.assertGreaterEqual(clearance(target, [target], angle, target["aperture"] - 50,
                                           pins=pin_heads(tray)), 5)
+
+    def observe(self, objects, tray):
+        return build_inventory(objects, capture_id="pin-scene", frame={"sequence": 1},
+                               calibration_id="offline", gateway="http://offline.invalid/api/v1",
+                               images={}, model={}, tray=tray)
+
+    def test_inventory_and_shared_plan_use_pin_clearance_instead_of_unsafe_handle_angle(self):
+        tray = {"corners": TRAY["corners"], "pin_rows": [{"pins": [[640, 20]]}]}
+        observed = self.observe([base(x=600, y=70, diameter_mm=50), handle(x=620, y=90)], tray)
+        target = observed["cups"][0]
+        self.assertTrue(target["has_handle"])
+        self.assertTrue(target["grip_safe"])
+        self.assertNotEqual(target["rz"], 135)
+        self.assertGreaterEqual(clearance(target, [target], target["rz"] - 180,
+                                          target["aperture"] - target["diameter"],
+                                          walls=walls(tray), pins=pin_heads(tray)), 5)
+        plan = handover_jobs(target, place={"id": 2, "x": 350, "y": -260, "z": 230, "occupied": False})
+        approach = next(job for job in plan if job["name"] == "approach_cup")
+        self.assertEqual(approach["body"]["points"][-1]["rz"], target["rz"])
+
+    def test_surrounding_pins_block_automatic_selection_and_direct_plan(self):
+        # Every achievable jaw axis encounters a measured pin outside the base;
+        # neither narrowing the opening nor ignoring the handle makes it safe.
+        pins = [[600 + 55 * math.cos(math.radians(angle)),
+                 70 + 55 * math.sin(math.radians(angle))] for angle in range(0, 360, 10)]
+        tray = {"corners": TRAY["corners"], "pin_rows": [{"pins": pins}]}
+        observed = self.observe([base(x=600, y=70, diameter_mm=50)], tray)
+        target = observed["cups"][0]
+        self.assertFalse(target["grip_safe"])
+        session = SimpleNamespace(inventory=observed, tag_offset=(0, 0, 0))
+        self.assertEqual(CupSession._batch_candidates(session), [])
+        with self.assertRaisesRegex(SelectionError, "No safe gripper"):
+            handover_jobs(target, place={"id": 2, "x": 350, "y": -260, "z": 230, "occupied": False})
 
     def test_measured_tray_file_is_valid(self):
         tray = load_tray()

@@ -86,6 +86,12 @@ class CupSession:
         self.batch_progress = None
         self.motion_uncertain = recovery.required() if recovery is not None else False
         self._stop_event = threading.Event()
+        restore_stop = getattr(recovery, "software_stop_required", None)
+        if self.motion_uncertain and callable(restore_stop) and restore_stop() is True:
+            self._stop_event.set()
+            restore_robot = getattr(robot, "restore_stop", None)
+            if callable(restore_robot):
+                restore_robot()
         self._stop_epoch = object()
         self._finish_batch_event = threading.Event()
         self._stop_pending = threading.Event()

@@ -37,6 +37,13 @@ class RecoveryJournal:
                                       if legacy_inventory_path is not None else None)
 
     def required(self):
+        return self._state()[0]
+
+    def software_stop_required(self):
+        return self._state()[1]
+
+    def _state(self):
+        """Read the recovery gate and whether an operator Stop is still latched."""
         try:
             state = _read_json(self.path)
         except FileNotFoundError:
@@ -46,13 +53,14 @@ class RecoveryJournal:
                 # now so that replacing it and restarting cannot erase evidence.
                 self.begin({"source": "legacy_inventory",
                             "legacy_inventory_path": str(self.legacy_inventory_path)})
-            return required
+            return required, False
         if (not isinstance(state, dict) or type(state.get("schema_version")) is not int
                 or state["schema_version"] != 1
                 or type(state.get("recovery_required")) is not bool
                 or ("context" in state and not isinstance(state["context"], dict))):
             raise ValueError(f"Invalid recovery journal: {self.path}")
-        return state["recovery_required"]
+        required = state["recovery_required"]
+        return required, required and state.get("context", {}).get("action") == "software_stop"
 
     def _legacy_required(self):
         if self.legacy_inventory_path is None:
