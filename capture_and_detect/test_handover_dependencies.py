@@ -62,12 +62,11 @@ class HandoverDependencyTests(unittest.TestCase):
             self.assertEqual(self.ready(together | {finished}), {waiting})
         self.assertEqual(self.ready(together | {"left_handover", "right_beside"}), {"right_open"})
 
-    def test_right_grips_before_left_opens_then_arms_separate_together(self):
-        # 2026-12-02: the right grips first; the left opens only after the right has gripped.
-        at_take = self.ancestors("right_grip")
+    def test_left_open_and_right_grip_start_together_then_arms_separate_together(self):
+        # 2026-12-03: once the right is at the take pose, the left opens and the right grips at once.
+        at_take = self.ancestors("left_release")
         self.assertIn("right_take", at_take)
-        self.assertEqual(self.ready(at_take), {"right_grip"})
-        self.assertEqual(self.ready(at_take | {"right_grip"}), {"left_release"})
+        self.assertEqual(self.ready(at_take), {"left_release", "right_grip"})
         released = at_take | {"left_release", "right_grip"}
         self.assertEqual(self.ready(released), {"left_clear", "right_lower"})
         # Turning must wait for BOTH separation movements to report DONE; an

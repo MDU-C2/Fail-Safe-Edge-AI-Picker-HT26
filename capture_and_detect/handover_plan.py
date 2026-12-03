@@ -402,10 +402,10 @@ def handover_jobs(cup, *, place, tag_offset=(0, 0, 0), speed=None,
               [(below, RIGHT_UP, min(receive_speed, SLIDE_SPEED), True),
                (take, RIGHT_UP, receive_speed, True)],
               move_speed=receive_speed, zone=RECEIVING_BLEND_MM)
-    # Handover (user, 2026-12-02): the right grips first; the left opens only once the
-    # right has gripped, so the cup is always held by one arm.
+    # Handover (user, 2026-12-03): once the right is at the take pose, the left opens and the
+    # right closes AT THE SAME TIME (both wait only for right_take, not for each other).
+    plan.grip("left_release", "left", "open", after=("right_take",))
     plan.grip("right_grip", "right", "grip", after=("right_take",))
-    plan.grip("left_release", "left", "open", after=("right_grip",))
     # 1. Apart: the left goes straight up out of the cup (slowly, its jaws are
     #    still around it) while the right takes the cup down out of the jaws.
     left_clear = (HANDOVER_L[0], HANDOVER_L[1], HANDOVER_L[2] + LEFT_LIFT)

@@ -41,6 +41,7 @@ MARGIN_STEP_MM = 5.0
 JAW_RADIUS_MM = 10.0              # a jaw seen from above, as a circle (finger about 20 mm wide) - MEASURE
 TAPER_MM = 10.0                   # other cups are wider at jaw height than at the base - MEASURE
 PIN_RADIUS_MM = 3.0               # a tray pin head seen from above (wire + a little) - MEASURE
+PIN_PRIORITY_TOL_MM = 2.0         # near pins: only angles within this of the most pin-clear one
 DEFAULT_DIAMETER_MM = 75.0        # when a cup has no measured diameter
 ANGLE_STEP_DEG = 1
 MIN_GAP_MM = 5.0                  # a grip is safe when every gap is at least this
@@ -202,21 +203,13 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None, pins=()):
         angles = [a for a in angles if _angle_gap(a, centre) <= tolerance]
         if _angle_gap(preferred_deg, centre) > tolerance:
             preferred_deg = round((centre + 90) % 180 - 90)
-    best = None
-    margin = MAX_MARGIN_MM
-    while margin >= MIN_MARGIN_MM - 1e-9:
-        if clearance(cup, cups, preferred_deg, margin, walls, pins) >= MIN_GAP_MM:
-            best = (preferred_deg, clearance(cup, cups, preferred_deg, margin, walls, pins), margin)
-            break
-        gaps = [(clearance(cup, cups, a, margin, walls, pins), a) for a in angles]
-        top = max(g for g, _ in gaps)
-        angle = min((a for g, a in gaps if g >= top - 1e-6), key=lambda a: _angle_gap(a, preferred_deg))
-        if best is None or top > best[1]:
-            best = (angle, top, margin)
-        if top >= MIN_GAP_MM:
-            best = (angle, top, margin)
-            break
-        margin -= MARGIN_STEP_MM
+    best = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=False)
+    # Pins first (user, 2026-12-03): when no angle is safe for both the pins and the neighbouring
+    # cups, the pins win: the jaws take the angle farthest from the pins (beside a row: parallel
+    # to it, within PIN_PRIORITY_TOL_MM) and the cups only choose among those angles.
+    if best[1] < MIN_GAP_MM and pins and any(
+            clearance(cup, (), a, MAX_MARGIN_MM, (), pins) < MIN_GAP_MM for a in angles):
+        best = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=True)
     angle, gap, margin = best
     gap = min(gap, 999.0)                          # nothing around it: no infinity in cups.json
     diameter = _measured_diameter(cup)
@@ -224,6 +217,30 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None, pins=()):
     fits = diameter is None or opening - diameter >= MIN_MARGIN_MM
     return {"angle": float(angle), "rz": wrist_rz(angle),
             "clearance": round(gap, 1), "margin": margin, "safe": fits and gap >= MIN_GAP_MM}
+
+
+def _search_angle(cup, cups, walls, pins, angles, preferred_deg, *, pins_first):
+    """(angle, clearance, margin): the opening shrinks from MAX_MARGIN_MM until an angle clears
+    by MIN_GAP_MM, else the best seen. pins_first: only angles within PIN_PRIORITY_TOL_MM of
+    the most pin-clear one are tried (the preferred angle is not kept for its own sake)."""
+    best = None
+    margin = MAX_MARGIN_MM
+    while margin >= MIN_MARGIN_MM - 1e-9:
+        if not pins_first and clearance(cup, cups, preferred_deg, margin, walls, pins) >= MIN_GAP_MM:
+            return preferred_deg, clearance(cup, cups, preferred_deg, margin, walls, pins), margin
+        gaps = [(clearance(cup, (), a, margin, walls, pins) if pins_first else 0.0,
+                 clearance(cup, cups, a, margin, walls, pins), a) for a in angles]
+        if pins_first:
+            far = max(p for p, _, _ in gaps)
+            gaps = [g for g in gaps if g[0] >= far - PIN_PRIORITY_TOL_MM]
+        top = max(g for _, g, _ in gaps)
+        angle = min((a for _, g, a in gaps if g >= top - 1e-6), key=lambda a: _angle_gap(a, preferred_deg))
+        if best is None or top > best[1]:
+            best = (angle, top, margin)
+        if top >= MIN_GAP_MM:
+            return angle, top, margin
+        margin -= MARGIN_STEP_MM
+    return best
 
 
 def wrist_rz(angle):
