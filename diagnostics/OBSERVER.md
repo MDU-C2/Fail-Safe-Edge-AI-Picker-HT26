@@ -1,15 +1,10 @@
 # Browser observer
 
-The **Observer** tab presents the read-only readings used by `gateway_diag.py`
-inside the picker dashboard. The same component runs independently on a Windows
-laptop, without starting a picker, loading YOLO or taking a control lease.
-
-It shows gateway/controller health, the current lease holder, the accepted
-queue's original owner and completed steps, both arm poses and gripper openings,
-camera status, calibration metadata, RAPID tasks and a history of observed changes.
-Queue ownership and lease ownership are deliberately separate during takeover.
-The primary role is labelled **Primary computer**, since it may be a Mac, Windows
-PC or another primary worker.
+The **Observer** tab shows the device holding the gateway control lease on the
+left and a live 3D view of the robot on the right. On the controlling dashboard,
+the scene also shows cups and placements when the selected worker provides them.
+**Open display** opens the dark audience window. **Present** puts it in fullscreen.
+The primary role is labelled **Primary computer**.
 
 ## Windows: the full UI alongside the Mac
 
@@ -46,7 +41,7 @@ image decoder; YOLO, PyTorch and OpenCV are not required.
   Frames are unannotated; camera reads occur only while this tab is visible.
 - **Robot controls:** displays gateway controller status; command buttons stay
   disabled. **3D view:** reads the robot's actual joints and grippers directly.
-- **Observer:** gateway diagnostics, control handover, queue and timeline.
+- **Observer** shows control ownership and the robot's live pose.
 - **Assistant / Settings:** remain accessible, with editing and actions disabled.
 
 Cup detections, placement occupancy, completed-cup batch counts, saved references
@@ -120,7 +115,7 @@ existing gateway credential for these fixed GET requests, just as its existing
 status reader does. This fallback is exclusive to the main dashboard. The
 independent Windows observer never loads a primary picker credential or state.
 
-**Open focused view** opens `/observer` with the same reader and authentication
+**Open display** opens `/observer` with the same reader and authentication
 as that dashboard server. This still depends on that server's network. For an
 independent observer on the Mac, the Windows commands above also work with
 `python` instead of `py`. For the unplug test, keep the independent service on
@@ -132,27 +127,19 @@ Windows; a Mac-hosted page cannot read through a disconnected Ethernet adapter.
 py diagnostics/observer.py --demo --port 8088
 ```
 
-The amber **Simulated demo** banner remains visible. Demo data is never used as
+The **DEMO** label remains visible. Demo data is never used as
 a fallback for a disconnected real gateway. The normal dashboard's `--demo`
 mode supplies the same sample to its Observer tab.
 
 ## Reading behavior and limits
 
-- One shared, sequential GET reader per server; opening more browser tabs does
-  not create more gateway polling threads. Requests are paced, with a 12-second
-  backoff on transport failures. The gateway's normal control path is unchanged.
-- Browser polling runs only while Observer is visible. Gateway polling stops
-  after a short grace period without viewers. Each reading carries its own age;
-  unavailable and old readings are marked **Last known**. Reconnecting resumes
-  reads automatically. A server restart starts a new observation history.
-- The handover display reports who holds the lease. It does not infer that other
-  workers are online. Unknown/rejected readings never mean the lease is free.
-- The timeline records changes between polls, not the complete WebSocket event
-  stream. Fast transitions can be missed. Queue progress is the current gateway
-  queue, not the full multi-cup batch history.
-- Camera **status** is included. The Pi's latest detection image, cup inventory
-  and placement grid are not exported by this observer. It does not relay the
-  worker-specific scene or replace the existing 3D view.
+- Browser polling runs while the observer is visible. Open windows share the
+  server's ownership and pose readers.
+- A fresh lease reading identifies the active device. When the signal becomes
+  stale, the display marks ownership as unknown until fresh readings resume.
+- The standalone observer and the full monitoring dashboard read arm and gripper
+  poses from the gateway. Worker-specific cup and grid data are available in
+  the controlling dashboard's observer window.
 - The standalone server has no movement, Stop, recovery, upload or settings
   routes. The main dashboard retains its existing controls outside this tab.
 

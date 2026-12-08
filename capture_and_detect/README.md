@@ -1,9 +1,9 @@
 # Terminal picker and browser dashboard
 
-The **Observer** tab shows read-only gateway health, control handover, queue
-progress, arm poses, grippers, camera status and RAPID tasks. It also runs as an
-independent Windows viewer for Ethernet-disconnect tests; see
-[Browser observer](../diagnostics/OBSERVER.md) for startup and credential setup.
+The **Observer** tab shows the device holding control beside a live 3D view of
+the robot. Open `/observer` for the dark audience display. An independent
+Windows observer can follow the same gateway during Ethernet-disconnect tests.
+[Browser observer](../diagnostics/OBSERVER.md)
 
 There are two independent entry points. Run only one robot controller at a time.
 
@@ -70,7 +70,7 @@ python capture_and_detect.py --gateway http://192.168.125.20:8000
 
 The V4 defaults remain `../Calibration/calibration.json`, `placing_grid.json`
 and `Data/Detections`, resolved relative to the script. These defaults are distinct
-from the UI's `calibration_grid.json` and seven-cell outside-tray grid. The
+from the UI's `calibration_grid.json` and six-cell outside-tray grid. The
 terminal has no `--calibration` or `--placing-grid` override.
 
 The source deliberately keeps V4's uppercase `Calibration` path, while the
@@ -204,9 +204,9 @@ install or start RAPID. Dependencies include `ultralytics`, `opencv-python`,
 `PICKER_DEVICE=lynx` selects `best_ncnn_model`.
 
 The UI's calibration defaults to `../calibration/calibration_grid.json`, relative
-to the script. Keep it paired with the seven-cell outside-tray layout and its
-empty-table reference. The separate `calibration/calibration.json` changes the
-Z tag offset from 40 to 20 mm and is not a substitute for that validated pair.
+to the script. The current hand-eye profile uses the six-cell outside-tray layout
+and nominal table checks, without a frozen empty-table reference. The separate
+terminal `calibration/calibration.json` is not a substitute for this profile.
 
 `--depth-frames` defaults to **5**. Samples form one observation, not five grid
 checks. Both workflows use `DEPTH_CORE_FRACTION = 0.5`: a 100 × 80 pixel
@@ -512,7 +512,7 @@ accepted during loading but normalized to zero; they cannot alter the motion.
 
 ## Placement grid and batches
 
-The advanced shell and browser modes default to the seven-position `placing_grid_outside_tray.json` next to the script;
+The advanced shell and browser modes default to the six-position `placing_grid_outside_tray.json` next to the script;
 `--placing-grid /path/to/grid.json` selects another file. Locations are flange
 coordinates, used without camera offsets. The next location is the first free
 entry in file order that is free and not blocked by an uncertain camera check.
@@ -520,9 +520,9 @@ entry in file order that is free and not blocked by an uncertain camera check.
 ### Camera grid and automatic release
 
 Restart the advanced shell or web app after updating, then use **Scan workspace**
-or `scan`. The saved annotated capture shows all 12 actual placement locations,
-labelled **P1–P12**, projected onto the table. Cup IDs remain separate. The physical
-four-by-three layout appears as three columns and four rows from this camera angle.
+or `scan`. The saved annotated capture shows the six active placement locations,
+labelled **P2–P4 and P8–P10**, projected onto the table. Cup IDs remain separate.
+The robot-space layout has two rows of three cells.
 
 Each scan collects **one observation with averaged depth**. Green means
 clear table depth, red means a cup or raised object, and gray means unknown depth
@@ -560,8 +560,8 @@ The checks retain placement geometry, table-reference identity and clear-space
 validation. Source-only configurations and runtimes without between-cup checks
 keep destination evidence from their manual scan.
 
-It inverts the calibration using all three tag-offset components. Cells are
-80 mm square, matching the existing spacing. `--grid-table-z` and
+It inverts the calibration using all three tag-offset components. The current
+outside-tray cells are 90 mm square. `--grid-table-z` and
 `--grid-cell-size` configure those measurements in both modes;
 changing the camera position still requires a new camera calibration.
 The depth check requires 99.5% valid coverage of the checked visible area and
@@ -578,23 +578,18 @@ foreground objects hiding it, and uncertain depth still prevent clearance.
 
 An optional **frozen empty-table reference** corrects spatial bias in the
 below-table check. The app automatically loads the grid's sibling file
-`<grid-stem>.table-reference.json` when present. The current outside-tray grid
-uses `placing_grid_outside_tray.table-reference.json`, fitted from the independently
-cleared placement area captured on 2026-11-30, refitted for the +10 mm X adjustment.
-Its provenance records three independently clear five-frame bursts and a median
-of all 15 depth frames, retaining pixels invalid in any source frame as invalid.
-The fit RMS is 2.27 mm and the largest cell residual P99 is 6.72 mm, within the
-unchanged 5 mm and 15 mm limits. Cups outside the placement area are not included
-in the fit. No reference is learned during normal scans or from occupied cells;
-the fitter rejects corrected scans as a new baseline to prevent cumulative drift.
+`<grid-stem>.table-reference.json` when present. The current outside-tray hand-eye
+profile has **no frozen reference sidecar** and uses the ordinary ±30 mm nominal
+table check. Do not copy a reference from an earlier calibration or layout into
+this profile. A future reference must be fitted from independently inspected,
+empty-table observations and pass the existing fit and identity checks. Normal
+scans never learn or refit a baseline from occupied cells.
 
-`calibration_grid.json` uses the new `session_20261126_132106` scale, rotation,
-translation and camera intrinsics, with grid tag offset `[-112, 0, 40]`
-(+10 mm on X from its original −122 mm). The terminal's source `calibration.json` remains unchanged
-with its Z offset of 20 mm. Picking applies only the X/Y tag offset; preserving
-the grid's Z offset does not change pick height. The grid's seven robot placement
-positions and 90 mm cells are unchanged. All execution devices must receive the
-same calibration/reference pair before using automatic failover.
+`calibration_grid.json` supplies the current hand-eye transform, intrinsics,
+depth correction and tag offset unchanged. Picking applies its X/Y tag offset;
+the six placement coordinates are already robot flange coordinates and receive
+no camera offset. All execution devices must use the same calibration, layout
+and reference-presence setting before automatic failover.
 
 Hand-eye calibration files may also contain `depth_scale` and `depth_offset`.
 These describe optical depth in millimetres:
@@ -816,31 +811,24 @@ behavior. Reservations remain unchanged until their normal completion or explici
 release. Occupied or unknown locations elsewhere do not block a pick into a
 different, verified clear destination.
 
-### Seven-position layout outside the marked tray
+### Six-position layout outside the marked tray
 
-`placing_grid_outside_tray.json` now contains **P2–P5 and P8–P10**, with
-**90 × 90 mm cells**. P1, P7, P6 and P12 were removed at the operator's request
-after a failed move toward P6. P11 was subsequently removed after its raised
-placement approach failed; the operator chose seven positions instead of a third
-row. IDs were not renumbered. The first row (P2–P5) stays at Y=−260 mm with
-X=350, 450, 550 and 650 mm. The second row (P8–P10) stays at Y=−380 mm with
-X=350, 450 and 550 mm. Centre spacing between rows is 120 mm. Flange Z stays at
-230 mm. In the image they form columns of four and three. The bounding footprint
-is 390 × 210 mm, with 10 mm gaps along X and 30 mm along Y.
+`placing_grid_outside_tray.json` contains **P2–P4 and P8–P10**, with
+**90 × 90 mm cells**. P1 and P7 have been removed; P5, P6, P11 and P12 also
+remain absent. IDs are not renumbered. The first row (P2–P4) has
+X=350, 450 and 550 mm at Y=−260 mm; the second (P8–P10) has the same X
+coordinates at Y=−380 mm. Flange Z remains 230 mm. The bounding footprint is
+290 × 210 mm, with 10 mm gaps along X and 30 mm along Y.
 
-The selected location's JSON X/Y/Z goes directly to the placing motion; for
-example, P3 still places at X=450, Y=−260, flange Z=230 mm, while P9 now places
-at X=450, Y=−380, flange Z=230 mm. The second-row shift changes both the camera
-overlay and the robot's destinations. The earlier cell-size reduction changed
-only the assessment footprints. Removing locations does not prove every
-remaining target is reachable.
+The selected location's JSON X/Y/Z goes directly to the placing motion. The
+existing P2–P4 and P8–P10 coordinates remain unchanged. Changing the layout
+updates both the camera overlay and destination selection; it does not prove
+that a target is reachable. The tuned right-arm park positions are unchanged.
 
-The matching frozen table reference was rebuilt from three independently clear
-depth bursts on 2026-11-26 for the replacement/moved camera. All seven unchanged
-areas passed the empty-frame check without a reference or cup exclusions before
-fitting the 15-frame median. Its provenance records the source sequences and
-depth hash. Normal live scans never refit this baseline; a fresh scan is still
-required after a calibration or layout change.
+This layout uses the current hand-eye calibration and nominal table profile,
+without a frozen reference. A fresh workspace scan must assess the remaining
+cells before they can be used. Previous previews cannot authorize the changed
+layout; removed destinations are not offered for new picks.
 
 The grid file's optional `cell_size_mm` is now authoritative for each capture,
 including initial scan placement checks. This file sets it to 90. `--grid-cell-size` is
@@ -857,14 +845,11 @@ python web_app.py --gateway http://192.168.125.20:8000 \
   --placing-grid placing_grid_outside_tray.json --grid-cell-size 90
 ```
 
-Restart the app and run **Scan workspace** after this update. The seven remaining
-occupied/reserved records are preserved. The removed P11 record is retained in
-the layout backup; the interrupted run's recovery journal remains unchanged.
+Restart the app and run **Scan workspace** after a layout change. When updating
+a live grid, preserve occupied/reserved records for P2–P4 and P8–P10, retain
+removed records in the layout backup, and leave the recovery journal unchanged.
 Removing a destination does not acknowledge recovery or release a held cup.
-A complete backup of the former twelve-position grid is
-saved in `output/placing-grid-before-eight-cells-20261111_123234_115061.json`
-relative to the repository root. Saved-scan cup assignment, obstacle checks and
-reservation rules still apply. Flat tape does not count as
+Saved-scan cup assignment, obstacle checks and reservation rules still apply. Flat tape does not count as
 a raised obstacle, and a camera-clear cell is not a reachability guarantee.
 
 `goto 2` and `pick cup 2` select only cup 2. To pick several cups:
