@@ -126,9 +126,9 @@ Each service needs its own persistent state directory containing:
 - `calibration.json`: the validated grid calibration, copied from
   `calibration/calibration_grid.json` for the current profile.
 - `placing-grid.json`: the six-cell outside-tray layout (P2–P4 and P8–P10),
-  with occupied/reserved records preserved. The current hand-eye profile has no
-  `placing-grid.table-reference.json`; a reference is optional for other profiles
-  and must match their calibration and geometry.
+  with occupied/reserved records preserved. The current hand-eye profile uses
+  nominal table checks and has no `placing-grid.table-reference.json`. A reference
+  is optional for other profiles and must match their calibration and geometry.
 - `gateway-token`: the existing gateway credential; this is separate from the
   device-service access token below.
 - `captures/`, including any existing `robot_recovery.json` and capture history.
@@ -140,10 +140,12 @@ collision controls. App recovery continues to be a local acknowledgement that
 sends no robot command.
 
 All devices must use the same physical robot and camera, the same `--robot-id`,
-matching calibration/reference bytes, and identical grid IDs, coordinates and
-cell size. The current profile uses P2–P5 and P8–P10 with 90 mm cells. Keep the
-reference bound to the actual camera intrinsics and resolution; do not substitute
-the experimental calibration or regenerate a reference from an occupied scene.
+matching calibration bytes and reference-presence setting, and identical grid
+IDs, coordinates and cell size. The current profile uses P2–P4 and P8–P10 with
+90 mm cells and no frozen reference. For a profile that uses a reference, its
+bytes must also match across devices and be bound to the actual calibration,
+grid geometry, camera intrinsics and resolution. Do not copy an old reference
+into the current profile or regenerate one from an occupied scene.
 
 Use the existing [state preparation procedure](../lynx/README.md) for a new
 directory. Preparation preserves the supplied grid and starts with recovery
@@ -233,11 +235,11 @@ run the Mac picker inside the dashboard. Replace only the `mac` entry above:
 Keep the existing Pi/Lynx entries and `state_file`. The optional `runtime_paths`
 reuses an existing direct Mac dashboard's grid, captures, recovery journal and
 saved-cup library. Without it, the standard files in `state_dir` are used.
-Omitting `table_reference` uses the sibling path beside the grid. For the current
-profile that file is absent.
-For a profile with a validated frozen reference, its filename must correspond to
-the placement-grid filename. All devices need matching geometry, calibration and
-reference-presence settings.
+The current nominal profile omits `table_reference` and has no reference sidecar.
+For a profile with a frozen reference, add `runtime_paths.table_reference` using
+the placement grid's corresponding `.table-reference.json` filename. All devices
+still need matching geometry, calibration and reference presence (and matching
+reference bytes when present).
 The local computer uses one saved snapshot without per-cup captures or image-age
 expiry. Updated remote services use the same snapshot workflow. `GATEWAY_TOKEN` supplies the local computer credential when
 set; otherwise the existing state-directory token is used.

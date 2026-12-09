@@ -31,7 +31,7 @@ class HandoverPlanTests(unittest.TestCase):
                               ("left_handover", "right_open"), ("right_beside", "right_open"),
                               ("right_open", "right_take"),
                               # 2026-12-02: left open and right grip start together after right_take
-                              ("right_grip", "left_release"), ("right_take", "right_grip"),
+                              ("right_take", "left_release"), ("right_take", "right_grip"),
                               ("right_grip", "left_clear"), ("left_release", "right_lower"),
                               ("left_clear", "left_park"),
                               ("right_retreat", "left_park"),
@@ -60,11 +60,11 @@ class HandoverPlanTests(unittest.TestCase):
                          ["grip_cup", "right_grip"])
         self.assertEqual(jobs[-1]["name"], "right_open_after_clear")
 
-    def test_right_grips_first_then_left_opens(self):
-        # 2026-12-02: the right grips first; the left opens only after the right has gripped.
+    def test_left_open_and_right_grip_start_together(self):
+        # 2026-12-03: the left opens and the right closes at the same time, after right_take.
         by_name = {job["name"]: job for job in self.plan()}
-        self.assertEqual(by_name["right_grip"]["after"], ["right_take"])
-        self.assertEqual(by_name["left_release"]["after"], ["left_handover", "right_grip"])
+        self.assertEqual(by_name["left_release"]["after"], ["left_handover", "right_take"])
+        self.assertEqual(by_name["right_grip"]["after"], ["right_take"])   # not after left_release
 
     def test_smooth_branch_geometry_and_local_linear_segments(self):
         # Literal flange targets from the upstream blended approach/parking

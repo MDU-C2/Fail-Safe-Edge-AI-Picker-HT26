@@ -38,7 +38,6 @@ const panel = document.getElementById("view-scene");
 const audience = panel?.dataset?.sceneTheme === "audience";
 const poseUrl = panel?.dataset?.poseUrl || "/api/robot-pose";
 const sceneUrl = audience ? "/api/observer/scene-state" : null;
-const cameraHome = CAMERA_HOME; // Frame the complete cell, including tray and placement cups.
 const host = document.getElementById("scene-canvas-host");
 const statusText = document.getElementById("scene-status");
 const statusBadge = document.getElementById("scene-badge");
@@ -607,8 +606,8 @@ function frame(now) {
 }
 
 function resetView() {
-  camera.position.set(...cameraHome.position);
-  controls.target.set(...cameraHome.target);
+  camera.position.set(...CAMERA_HOME.position);
+  controls.target.set(...CAMERA_HOME.target);
   controls.update();
 }
 
@@ -653,7 +652,7 @@ async function start() {
   // The operator tab, observer and standalone display share one dark scene.
   // Audience mode changes the data source and captions, not the presentation.
   scene = new Scene();
-  scene.background = new Color("#10191c");
+  scene.background = new Color(audience ? "#10191c" : "#eef1ee");
   camera = new PerspectiveCamera(BASE_FOV, 1, 0.01, 20);
   camera.up.set(0, 0, 1);
   controls = new OrbitControls(camera, canvas);
@@ -663,18 +662,21 @@ async function start() {
   controls.maxDistance = 4;
   resetView();
 
-  scene.add(new HemisphereLight("#deedf1", "#354449", 1.6));
-  scene.add(new AmbientLight("#b9d1da", 0.5));
-  const sun = new DirectionalLight("#ffffff", 1.9);
+  scene.add(audience ? new HemisphereLight("#deedf1", "#354449", 1.6)
+    : new HemisphereLight("#ffffff", "#9a9f9b", 1.1));
+  scene.add(audience ? new AmbientLight("#b9d1da", 0.5) : new AmbientLight("#ffffff", 0.25));
+  const sun = new DirectionalLight("#ffffff", audience ? 1.9 : 1.7);
   sun.position.set(1.2, -0.8, 2.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 0.5, far: 5 });
   sun.shadow.bias = -0.0004;
   scene.add(sun);
-  const fill = new DirectionalLight("#b6dce5", 0.75);
-  fill.position.set(-1.5, 0.7, 1.5);
-  scene.add(fill);
+  if (audience) {
+    const fill = new DirectionalLight("#b6dce5", 0.75);
+    fill.position.set(-1.5, 0.7, 1.5);
+    scene.add(fill);
+  }
 
   try {
     model = await loadModel();
@@ -687,13 +689,13 @@ async function start() {
     return;
   }
   tableZ = model.manifest.table_z;
-  const table = new Mesh(new PlaneGeometry(8, 8),
-    new MeshStandardMaterial({ color: "#10191c", roughness: 0.95 }));
+  const table = new Mesh(audience ? new PlaneGeometry(8, 8) : new PlaneGeometry(1.8, 1.6),
+    new MeshStandardMaterial({ color: audience ? "#10191c" : "#f7f7f4", roughness: 0.95 }));
   table.position.set(0.35, 0, tableZ);
   table.receiveShadow = true;
-  const grid = new GridHelper(3.2, 32, "#314044", "#233136");
-  grid.material.transparent = true;
-  grid.material.opacity = 0.55;
+  const grid = audience ? new GridHelper(3.2, 32, "#314044", "#233136")
+    : new GridHelper(1.6, 16, "#c9cec9", "#dde1dd");
+  if (audience) { grid.material.transparent = true; grid.material.opacity = 0.55; }
   grid.rotation.x = Math.PI / 2;
   grid.position.set(0.35, 0, tableZ + 0.0005);
   cupLayer = new Group(); gridLayer = new Group(); labelLayer = new Group(); trayLayer = new Group();

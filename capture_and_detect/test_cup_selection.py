@@ -376,20 +376,20 @@ class CupSelectionTests(unittest.TestCase):
                 self.assertEqual(capture.call_count, 1)
 
     def test_failed_right_grip_stops_everything_after_the_left_release(self):
-        # 2026-12-02: the right grips first; the left opens only after it, so it never opens here.
+        # 2026-12-03: the left opens and the right grips at the same time.
         robot = RobotDouble(RobotCommandError("right grip failed"), error_at="right_grip")
         session, capture, _, _ = self.session(robot=robot)
         session.scan()
         with self.assertRaises(RobotCommandError):
             self.select(session, action="goto")
         names = [job["name"] for job in robot.jobs]
-        self.assertEqual(names[-2:], ["right_take", "right_grip"])
-        for later in ("left_release", "left_clear", "right_lower", "left_home", "right_home"):
+        self.assertEqual(names[-2:], ["left_release", "right_grip"])
+        for later in ("left_clear", "right_lower", "left_home", "right_home"):
             self.assertNotIn(later, names)
         record = session.inventory["cups"][0]
         self.assertEqual(record["status"], "movement_unconfirmed")
         self.assertEqual(record["execution"]["pending_step"], "right_grip")
-        self.assertEqual(record["execution"]["last_completed_step"], "right_take")
+        self.assertEqual(record["execution"]["last_completed_step"], "left_release")
         self.assertTrue(session.motion_uncertain)
         capture.side_effect = [(inventory(capture="new", sequence=13), 99)]
         session.scan()

@@ -20,14 +20,7 @@
       "x": 550,
       "y": -260,
       "z": 230,
-      "occupied": false
-    },
-    {
-      "id": 5,
-      "x": 650,
-      "y": -260,
-      "z": 230,
-      "occupied": false
+      "occupied": true
     },
     {
       "id": 8,
@@ -48,7 +41,7 @@
       "x": 550,
       "y": -380,
       "z": 230,
-      "occupied": false
+      "occupied": true
     }
   ],
   "cell_size_mm": 90

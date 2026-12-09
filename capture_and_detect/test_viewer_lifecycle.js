@@ -307,7 +307,7 @@ test("hidden audience ignores an in-flight pose response and schedules no more p
   assert.equal(calls, 0);
 });
 
-test("dashboard and audience share dark lighting while framing and navigating the same complete cell", async () => {
+test("audience is dark, dashboard light, both framing and navigating the same complete cell", async () => {
   const three = await import(pathToFileURL(path.join(__dirname, "web_static/3d/three-bundle.min.js")).href);
   for (const audience of [false, true]) {
     const { context, ids } = fullscreenViewer({ dataset: audience ? { sceneTheme: "audience" } : {} });
@@ -321,11 +321,11 @@ test("dashboard and audience share dark lighting while framing and navigating th
     vm.runInContext(`loadModel = async () => ({ robot: new Group(), manifest: { table_z: 0 } });
       setRunning = () => {};`, context);
     await vm.runInContext("start()", context);
-    assert.equal(vm.runInContext("scene.background.getHexString()", context), "10191c");
+    assert.equal(vm.runInContext("scene.background.getHexString()", context), audience ? "10191c" : "eef1ee");
     assert.equal(vm.runInContext("controls.enablePan", context), true);
-    assert.equal(vm.runInContext("JSON.stringify(cameraHome) === JSON.stringify(CAMERA_HOME)", context), true);
-    assert.equal(vm.runInContext("scene.children.filter(child => child.isDirectionalLight).length", context), 2);
-    assert.equal(vm.runInContext("scene.children.find(child => child.type === 'GridHelper').material.opacity", context), 0.55);
+    assert.equal(vm.runInContext("JSON.stringify([camera.position.toArray(), controls.target.toArray()]) === JSON.stringify([CAMERA_HOME.position, CAMERA_HOME.target])", context), true);
+    assert.equal(vm.runInContext("scene.children.filter(child => child.isDirectionalLight).length", context), audience ? 2 : 1);
+    assert.equal(vm.runInContext("scene.children.find(child => child.type === 'GridHelper').material.opacity", context), audience ? 0.55 : 1);
   }
 });
 

@@ -1,9 +1,9 @@
 # Terminal picker and browser dashboard
 
-The **Observer** tab shows read-only gateway health, control handover, queue
-progress, arm poses, grippers, camera status and RAPID tasks. It also runs as an
-independent Windows viewer for Ethernet-disconnect tests; see
-[Browser observer](../diagnostics/OBSERVER.md) for startup and credential setup.
+The **Observer** tab shows the device holding control beside a live 3D view of
+the robot. Open `/observer` for the dark audience display. An independent
+Windows observer can follow the same gateway during Ethernet-disconnect tests.
+[Browser observer](../diagnostics/OBSERVER.md)
 
 There are two independent entry points. Run only one robot controller at a time.
 
@@ -204,9 +204,9 @@ install or start RAPID. Dependencies include `ultralytics`, `opencv-python`,
 `PICKER_DEVICE=lynx` selects `best_ncnn_model`.
 
 The UI's calibration defaults to `../calibration/calibration_grid.json`, relative
-to the script. Keep it paired with the six-cell outside-tray layout. The current
-hand-eye profile uses nominal table checks without a frozen reference sidecar.
-The separate `calibration/calibration.json` is not a substitute for this profile.
+to the script. The current hand-eye profile uses the six-cell outside-tray layout
+and nominal table checks, without a frozen empty-table reference. The separate
+terminal `calibration/calibration.json` is not a substitute for this profile.
 
 `--depth-frames` defaults to **5**. Samples form one observation, not five grid
 checks. Both workflows use `DEPTH_CORE_FRACTION = 0.5`: a 100 × 80 pixel
@@ -520,9 +520,9 @@ entry in file order that is free and not blocked by an uncertain camera check.
 ### Camera grid and automatic release
 
 Restart the advanced shell or web app after updating, then use **Scan workspace**
-or `scan`. The saved annotated capture shows the configured placement locations
-projected onto the table: **P2–P4 and P8–P10** for the current outside-tray layout.
-Cup IDs remain separate. Older captures retain their original layout and labels.
+or `scan`. The saved annotated capture shows the six active placement locations,
+labelled **P2–P4 and P8–P10**, projected onto the table. Cup IDs remain separate.
+The robot-space layout has two rows of three cells.
 
 Each scan collects **one observation with averaged depth**. Green means
 clear table depth, red means a cup or raised object, and gray means unknown depth
@@ -846,15 +846,11 @@ python web_app.py --gateway http://192.168.125.20:8000 \
   --placing-grid placing_grid_outside_tray.json --grid-cell-size 90
 ```
 
-Restart the app and run **Scan workspace** after this update. Existing
-occupied/reserved records are preserved for P2–P4 and P8–P10. Removed P1, P5
-and P7 records are retained in the layout migration backups, and the interrupted
-run's recovery journal remains unchanged.
+Restart the app and run **Scan workspace** after a layout change. When updating
+a live grid, preserve occupied/reserved records for P2–P4 and P8–P10, retain
+removed records in the layout backup, and leave the recovery journal unchanged.
 Removing a destination does not acknowledge recovery or release a held cup.
-A complete backup of the former twelve-position grid is
-saved in `output/placing-grid-before-eight-cells-20261111_123234_115061.json`
-relative to the repository root. Saved-scan cup assignment, obstacle checks and
-reservation rules still apply. Flat tape does not count as
+Saved-scan cup assignment, obstacle checks and reservation rules still apply. Flat tape does not count as
 a raised obstacle, and a camera-clear cell is not a reachability guarantee.
 
 `goto 2` and `pick cup 2` select only cup 2. To pick several cups:
