@@ -143,7 +143,9 @@ python lynx/deploy/package_weos.py \
 On macOS/Windows with Docker Desktop, add `--container-tools`. Add
 `--signing-key /path/to/key` when using the project's configured signing key.
 Packaging exports a stopped ARM64 container and invokes the Westermo generator
-in rootfs mode; it never starts the application. The sidecar records the package
+in rootfs mode (obtained from Westermo and placed at
+`gateway/docker/generate-container.py`, not in the repository; see
+`lynx-docs/DEPLOY.md`); it never starts the application. The sidecar records the package
 hash and immutable source image ID. Containerized packaging has no network or
 Docker socket during compression.
 
