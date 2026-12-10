@@ -79,14 +79,7 @@ The legacy Python gateway ran as Docker container `robot-gateway` (`--network ho
 
 ### WeOS container package
 
-[gateway/docker/generate-container.py](gateway/docker/generate-container.py) is a Westermo-supplied utility that turns the Dockerfile into a signed `.wmopkg` for Westermo WeOS container platforms (Docker buildx OCI export → rootfs → squashfs → FIT image):
-
-```bash
-python gateway/docker/generate-container.py -i gateway/docker/DockerFile -t docker \
-    -n gateway -v 1.0 -d "<description>" -a <platform, e.g. linux/arm64> [-k <signing key>]
-```
-
-It shells out to `docker buildx`, `mksquashfs`, `mkimage` (U-Boot tools) and `file`, so it needs Linux/WSL. It writes a `tmp_<uuid>/` working directory and `<name>-<version>.wmopkg` into the CWD.
+`.wmopkg` packages for Westermo WeOS container platforms are made with Westermo's WeOS container image generator, `generate-container.py`. Westermo owns and publishes it, so it is **not in the repository** (removed 2026-12-10 at Westermo's request; git-ignored): get it from Westermo and put it at `gateway/docker/generate-container.py`, where `gateway/cpp/dev.sh wmopkg` and `lynx/deploy/package_weos.py` look for it. Never commit it. It needs Linux/WSL with `mksquashfs`, `mkimage` (U-Boot tools), `dtc` and `file`; both build paths use its rootfs mode on a `docker export` of the image.
 
 ## Gateway architecture
 

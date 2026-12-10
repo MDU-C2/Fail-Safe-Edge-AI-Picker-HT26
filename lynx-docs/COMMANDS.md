@@ -242,8 +242,8 @@ On this unit images are on **external** media under `app/images`; the `lynxpicke
 app mounts `external/app/lynx-picker/state → /state` and `external/app/images →
 /images`, sets `GATEWAY_CAMERA_IP=169.254.1.223`, and currently runs
 `/bin/sleep infinity` (idle placeholder). Build images as `.wmopkg` for
-`linux/arm64` — the gateway already has a generator:
-[gateway/docker/generate-container.py](../gateway/docker/generate-container.py).
+`linux/arm64` with Westermo's container image generator (obtained from
+Westermo, not in this repository; see [DEPLOY.md](DEPLOY.md)).
 
 ## 9. Logging, audit, monitoring
 

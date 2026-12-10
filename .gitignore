@@ -7,6 +7,8 @@ gateway/.env
 *.wmopkg
 *.wmopkg.*
 /gateway/docker/images/
+# Westermo's WeOS container generator: obtained from Westermo, not published here
+/gateway/docker/generate-container.py
 /gateway/calibration.json
 capture_and_detect/data
 .pytest_cache/

@@ -29,25 +29,25 @@ Lynx's 496 MB).
 The Lynx is **arm64** (`linux/arm64`). The image needs no shell or init
 system: WeOS runs one command in it.
 
-Westermo's [gateway/docker/generate-container.py](../gateway/docker/generate-container.py)
-makes the `.wmopkg` (Linux/WSL; needs `docker buildx`, `mksquashfs`
-from squashfs-tools, `mkimage` from u-boot-tools, `dtc`, `file`):
+The `.wmopkg` is made by Westermo's WeOS container image generator,
+`generate-container.py`. Westermo owns and publishes it, so it is not in
+this repository: get it from Westermo and put it at
+`gateway/docker/generate-container.py` (git-ignored; never commit it).
+It needs Linux/WSL with `mksquashfs` from squashfs-tools, `mkimage`
+from u-boot-tools, `dtc` and `file`; see its own help for the options.
+
+The repository's builds export an image you already built (keeping your
+Docker build cache) and give the generator that filesystem:
 
 ```sh
-# from a Dockerfile (builds it with its own buildx builder):
-python gateway/docker/generate-container.py -i <Dockerfile> -t docker -n <name> -v <version> \
-    -d "<description>" -a linux/arm64 [-k <signing key>]
-
-# from an image you already built (keeps your Docker build cache):
 docker build --platform linux/arm64 -t <name> .
 docker export $(docker create --platform linux/arm64 <name>) > rootfs.tar
-python gateway/docker/generate-container.py -i rootfs.tar -t rootfs -n <name> -v <version> \
-    -d "<description>" -a linux/arm64
 ```
 
-Output: `<name>-<version>.wmopkg` in the current directory; the image is
-then called `<name>-<version>` on the Lynx. `gateway/cpp/dev.sh wmopkg`
-is the second form for the gateway, with the tools in a container.
+Output: `<name>-<version>.wmopkg`; the image is then called
+`<name>-<version>` on the Lynx. `gateway/cpp/dev.sh wmopkg` does this
+for the gateway and `lynx/deploy/package_weos.py` for the picker app,
+with the tools in a container.
 
 Keep in mind:
 
