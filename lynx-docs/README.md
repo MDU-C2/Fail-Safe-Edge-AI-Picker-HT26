@@ -12,12 +12,51 @@ and `show` commands on **2026-11-11**.
 - [DEPLOY.md](DEPLOY.md) — how to build, import, configure and run any app on the Lynx
   (the C++ gateway's deployment is [gateway/cpp/LYNX.md](../gateway/cpp/LYNX.md)).
 - `command-tree.txt` — raw `tree` output: every command and config node. Westermo's
-  own help text, so **kept local only** (git-ignored); regenerate it with `tree` over SSH.
+  own help text, so **kept local only** (git-ignored); see
+  [Files kept outside the repository](#files-kept-outside-the-repository).
 - `running-config.sanitized.json` — the device's live config as of 2026-11-11, with the
   admin password hash and SNMP community strings redacted. **Kept local only — it is
   git-ignored and not exposed in the repo for security reasons** (it is still a full
   snapshot of a shared device's topology, services and app layout). Regenerate it on
   demand with `show running-config` over SSH (see below).
+
+## Files kept outside the repository
+
+Some files the Lynx work needs are Westermo's, or describe the shared device in
+detail, so they are git-ignored and each user makes or gets their own copy. The
+repository is public: never commit them.
+
+| File | What it is | How to get it |
+|---|---|---|
+| `gateway/docker/generate-container.py` | Westermo's WeOS container image generator: makes a `.wmopkg` from a root filesystem. Needed by `gateway/cpp/dev.sh wmopkg` (C++ gateway) and `lynx/deploy/package_weos.py` (picker app). Removed from the repository on 2026-12-10 at Westermo's request; they publish it through their own channels | Ask Westermo (through the project's Westermo contact) for the current version and save it at exactly this path |
+| `lynx-docs/command-tree.txt` | The Lynx's `tree` output: every EXEC command and config node with Westermo's one-line help (about 1,300 lines). Only a reference; nothing reads it | Regenerate it from the device, see below |
+| `lynx-docs/running-config.sanitized.json` | The device's live config | `show running-config` over SSH, then redact the admin password hash and the SNMP community strings |
+
+**The generator's interface the builds rely on.** If Westermo's version changes,
+check these still hold (`python3 generate-container.py --help`), or adjust
+`dev.sh` and `package_weos.py`:
+
+- `-i <rootfs.tar> -t rootfs`: input is a `docker export` of the image;
+- `-n <name> -v <version> -d "<description>"` (and `-a linux/arm64` in `dev.sh`);
+  optional `-k <signing key>` (`package_weos.py --signing-key`);
+- writes `<name>-<version>.wmopkg` into the current directory;
+- shells out to `mksquashfs` (squashfs-tools), `mkimage` (u-boot-tools), `dtc` and
+  `file`, all installed in the builds' tool containers (`dev.sh` builds one inline,
+  `lynx/deploy/Dockerfile.package` the other).
+
+**Regenerating `command-tree.txt`.** From the repository root, with SSH access to
+the Lynx ([SSH in](#ssh-in)); the top-level `tree` includes every `configure`
+context:
+
+```powershell
+& "C:\Program Files\PuTTY\plink.exe" -ssh -batch `
+    -hostkey SHA256:EGKWPhMgqZMo7I6c4XrIsIBGimY75jOTXK92QX8FUz8 `
+    -pw <admin password> admin@169.254.219.127 "tree" > lynx-docs/command-tree.txt
+```
+
+or `ssh admin@169.254.219.127 tree > lynx-docs/command-tree.txt` from Git Bash.
+Check the first line is `/` and that it ends with the `arp-watch` entries (WeOS 5.30)
+rather than an error; WeOS updates change it, so regenerate it after a firmware upgrade.
 
 ## The device
 
