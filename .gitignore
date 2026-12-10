@@ -20,6 +20,8 @@ capture_and_detect/data
 
 # Westermo Lynx device config snapshot — kept local, not shared
 /lynx-docs/running-config.sanitized.json
+# WeOS `tree` output (Westermo's CLI help text) — kept local, not published
+/lynx-docs/command-tree.txt
 
 # Local desktop metadata and generated validation/runtime artifacts.
 .DS_Store

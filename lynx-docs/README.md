@@ -11,7 +11,8 @@ and `show` commands on **2026-11-11**.
 - [COMMANDS.md](COMMANDS.md) — the full WeOS CLI command reference and how to use it.
 - [DEPLOY.md](DEPLOY.md) — how to build, import, configure and run any app on the Lynx
   (the C++ gateway's deployment is [gateway/cpp/LYNX.md](../gateway/cpp/LYNX.md)).
-- [command-tree.txt](command-tree.txt) — raw `tree` output: every command and config node.
+- `command-tree.txt` — raw `tree` output: every command and config node. Westermo's
+  own help text, so **kept local only** (git-ignored); regenerate it with `tree` over SSH.
 - `running-config.sanitized.json` — the device's live config as of 2026-11-11, with the
   admin password hash and SNMP community strings redacted. **Kept local only — it is
   git-ignored and not exposed in the repo for security reasons** (it is still a full
