@@ -127,13 +127,19 @@ case "$command" in
         #
         # WeOS app package for the Westermo Lynx (arm64): the runtime
         # image's filesystem as a squashfs in a FIT image, made by
-        # Westermo's gateway/docker/generate-container.py. Written to
+        # Westermo's gateway/docker/generate-container.py (obtained from
+        # Westermo, not in the repository: lynx/README.md). Written to
         # gateway/cpp/dist/gateway-cpp-<VERSION>.wmopkg (default: the
         # project version in CMakeLists.txt). Deploying: gateway/cpp/LYNX.md.
         #
         version=${1:-$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' "$REPO/gateway/cpp/CMakeLists.txt" | head -1)}
         dist="$REPO/gateway/cpp/dist"
         cd "$REPO"
+
+        [ -f "$REPO/gateway/docker/generate-container.py" ] || {
+            echo "Missing gateway/docker/generate-container.py: get Westermo's generator from Westermo (lynx/README.md)" >&2
+            exit 1
+        }
 
         docker build --platform linux/arm64 -f "$DOCKERFILE" --target runtime -t gateway-cpp .
 

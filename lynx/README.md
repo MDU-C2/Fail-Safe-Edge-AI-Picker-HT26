@@ -11,12 +11,29 @@ and `show` commands on **2026-11-11**.
 - [COMMANDS.md](COMMANDS.md) — the full WeOS CLI command reference and how to use it.
 - [DEPLOY.md](DEPLOY.md) — how to build, import, configure and run any app on the Lynx
   (the C++ gateway's deployment is [gateway/cpp/LYNX.md](../gateway/cpp/LYNX.md)).
-- [command-tree.txt](command-tree.txt) — raw `tree` output: every command and config node.
+- `command-tree.txt` — raw `tree` output: every command and config node. Westermo's
+  own help text, so **kept local only** (git-ignored); see
+  [Files kept outside the repository](#files-kept-outside-the-repository).
 - `running-config.sanitized.json` — the device's live config as of 2026-11-11, with the
   admin password hash and SNMP community strings redacted. **Kept local only — it is
   git-ignored and not exposed in the repo for security reasons** (it is still a full
   snapshot of a shared device's topology, services and app layout). Regenerate it on
   demand with `show running-config` over SSH (see below).
+
+## Files kept outside the repository
+
+These are git-ignored, so each user makes or gets their own copy. The repository
+is public: never commit them.
+
+| File | What it is | How to get it |
+|---|---|---|
+| `gateway/docker/generate-container.py` | Westermo's WeOS container image generator: makes a `.wmopkg` from a root filesystem. Needed by `gateway/cpp/dev.sh wmopkg`. Removed at Westermo's request; they publish it through their own channels | Ask Westermo (through the project's Westermo contact) for the current version and save it at exactly this path |
+| `lynx/command-tree.txt` | The Lynx's `tree` output. Only a reference; nothing reads it | `ssh admin@169.254.219.127 tree > lynx/command-tree.txt` from Git Bash |
+| `lynx/running-config.sanitized.json` | The device's live config | `show running-config` over SSH, then redact the admin password hash and the SNMP community strings |
+
+`dev.sh` relies on the generator taking `-i rootfs.tar -t rootfs -n <name>
+-v <version> -d "<description>" -a linux/arm64` and writing
+`<name>-<version>.wmopkg` into the current directory.
 
 ## The device
 

@@ -52,8 +52,9 @@ What it does (`dev.sh`, command `wmopkg`):
    — the static release binary (built and unit-tested in the `build`
    stage) in a `FROM scratch` image, plus the clients file;
 2. `docker create` + `docker export` → `gateway/cpp/dist/rootfs.tar`;
-3. Westermo's [gateway/docker/generate-container.py](../docker/generate-container.py)
-   `-t rootfs` in a small Debian container with `mksquashfs`, `mkimage`,
+3. Westermo's container image generator, `gateway/docker/generate-container.py`
+   (obtained from Westermo, not in the repository; see
+   [lynx/README.md](../../lynx/README.md#files-kept-outside-the-repository)), in rootfs mode in a small Debian container with `mksquashfs`, `mkimage`,
    `dtc` and `file` (image `gateway-cpp-wmopkg-tools`) →
    `gateway/cpp/dist/gateway-cpp-<VERSION>.wmopkg`.
 
