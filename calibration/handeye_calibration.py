@@ -16,14 +16,15 @@ Depth is not used for the camera pose; instead the same pictures are used to fit
 correction  Z_true = depth_scale * depth + depth_offset, by comparing the stereo depth at
 every board corner with the corner's true distance from the board pose.
 
-Procedure (the same as test_handeye_poses.py, the dry run): HOME, then GRIP_POSE where the gripper
+Procedure (the same as test_handeye_poses.py, the dry run): right arm HOME and to RIGHT_PARK_XY
+(left-arm runs), HOME, then GRIP_POSE where the gripper
 opens and asks once before gripping the board (Y = grip, n = stop), START_POSE, the poses, END_POSE,
 and RELEASE_POSE where it asks before releasing. Those two questions come also with --auto. The arm
-moves slowly (MOVE) and waits SETTLE seconds at every pose before taking pictures.
+moves slowly (MOVE) and waits SETTLE seconds at every pose, also END_POSE.
 
 POSES give where the MIDDLE OF THE BOARD should be, in the work area, and the gripper orientation.
-The flange target is worked out from BOARD_REACH (flange to the middle of the board, along the
-fingers). All orientations are variations of (90, 0, 90): gripper horizontal, fingers forward, board
+The flange target is worked out from BOARD_OFFSET (where the middle of the board sits relative to the
+flange, measured by the fit). All orientations are variations of (90, 0, 90): gripper horizontal, fingers forward, board
 facing up; a few turn the gripper 90 degrees inward so the board turns in its own plane.
 
 Either arm can hold the board (--arm left or right, default left). The right arm's poses are the
@@ -54,13 +55,13 @@ from camera_calibration import (acquire_control, capture, get_intrinsics, orient
 
 # Board: measure the printed squares with a ruler and put the real size here
 SQUARES = (5, 7)                 # squares across, down
-SQUARE_MM = 30.0                 # side of one chessboard square, mm
-MARKER_MM = 22.0                 # side of one marker inside a white square, mm
+SQUARE_MM = 28.8                 # side of one chessboard square, mm (printed at 96 %: 100 mm line measured 96 mm)
+MARKER_MM = 21.1                 # side of one marker inside a white square, mm (22 * 0.96)
 DICTIONARY = cv2.aruco.DICT_5X5_100   # a different family from the AprilTag on the gripper
 MIN_CORNERS = 10                 # fewer than this and the pose is skipped
 
-SETTLE = 3.0                     # s to wait at every pose, so the arm and the board stop shaking
-FRAMES = 4                       # frames per pose; the first is discarded
+SETTLE = 10.0                    # s to wait at every pose, so the arm and the board stop shaking
+FRAMES = 4                       # frames per pose; each board corner is averaged over them
 
 GATEWAY_URL = "http://169.254.219.127:8000/api/v1"   # robot and camera; overrides camera_calibration.py
 MOVE = {"speed": 100, "acceleration": 50, "ramp": 50}     # TCP mm/s, % and %
@@ -73,25 +74,29 @@ RELEASE_POSE = (360, 340, 250, 90, 0, 90)
 START_POSE = (360, -180, 320, 90, 0, 90)
 END_POSE = (360, 340, 320, 90, 0, 90)
 
-BOARD_REACH = 280                # mm from the flange to the middle of the board, along the fingers
+RIGHT_PARK_XY = (200, -400)      # x, y the right arm moves to after HOME (z and orientation kept), out of the left arm's way
+
+LEVEL = (90, 0, 90)              # the arm moves between poses in this orientation and tilts in place
+BOARD_OFFSET = (11.5, -9.7, 239.2)   # middle of the board in the flange frame, mm (measured by the fit)
 
 # Calibration poses: MIDDLE OF THE BOARD x, y, z and the gripper orientation rx, ry, rz.
-# rx 80-100 keeps the fingers at most 10 degrees down, low poses use rx 90; ry rolls and rz turns the
-# gripper (+-20). The 90 degree turns point the fingers inward. The flange stays at x 190 or more,
-# z 100 or more, and within about 150 mm of the camera mount (y 69) at x 340 or less; the order
-# (one side, the middle, the other side) never sweeps across in front of the mount.
-POSES_LEFT = [
-    (660, -150, 160, 90, 20, 90),  (660, -150, 110, 90, 0, 110),  (660, -150, 240, 80, -15, 100),
-    (560, -150, 240, 100, 15, 90), (560, -150, 110, 90, 15, 90),  (560, -150, 160, 90, -20, 110),
-    (480, -150, 160, 80, 0, 100),  (480, -150, 240, 90, 0, 90),
-    (340, 30, 160, 90, 0, 180),    (340, 30, 240, 90, 15, 170),       # turned 90 degrees inward (left)
-    (480, 80, 240, 100, -15, 90),  (480, 80, 160, 90, 20, 90),    (480, 80, 110, 90, -15, 90),
-    (540, 80, 160, 80, 15, 90),    (540, 80, 240, 90, 0, 90),     (600, 80, 240, 100, 0, 90),
-    (600, 80, 160, 90, 20, 90),    (600, 80, 110, 90, 0, 90),
-    (340, 110, 160, 90, 0, 0),     (340, 110, 240, 90, -15, 10),      # turned 90 degrees inward (right)
-    (480, 330, 240, 90, 0, 70),    (480, 330, 160, 80, -15, 80),  (560, 330, 160, 100, 15, 90),
-    (560, 330, 110, 90, 10, 70),   (560, 330, 240, 90, -20, 90),  (660, 330, 240, 90, 0, 70),
-    (660, 330, 110, 90, -15, 90),  (660, 330, 160, 80, 0, 80),
+# 27 poses: 3 board positions in x x 3 heights (z 90, 140, 190) on each side and in the middle, each with another
+# tilt: rx 70-105, ry +-30, rz 60-120. Checked: board faces the camera (within 45 degrees), its
+# lowest corner stays 65 mm or more above z 0; lower poses tilt less (z 90: 10 degrees, z 140: 20,
+# z 190: 30). The arm moves between poses level and tilts in place; it also takes pictures at the
+# level pose (image 100 + n), so a run gives up to 53 images. Flange x 190-460, z 70 or more, and within
+# about 150 mm of the camera mount (y 69) at x 340 or less; the order (one side, the middle, the
+# other side) never sweeps across in front of the mount.
+POSES_LEFT = [   # middle of the board x,y,z + rx,ry,rz
+    (660, -170, 190, 75, -25, 110),  (660, -170, 140, 80, -20, 70),  (660, -170, 90, 90, 10, 90),
+    (560, -170, 90, 85, -10, 105),  (560, -170, 140, 100, -20, 90),  (560, -170, 190, 90, -30, 90),
+    (460, -170, 190, 90, 30, 90),  (460, -170, 140, 80, 20, 90),  (460, -170, 90, 95, 10, 75),
+    (430, 90, 90, 85, 0, 65),  (430, 90, 140, 100, 20, 110),  (430, 90, 190, 100, 25, 70),
+    (500, 90, 190, 85, 20, 120),  (500, 90, 140, 95, -20, 60),  (500, 90, 90, 90, -10, 90),
+    (570, 90, 90, 90, 0, 90),  (570, 90, 140, 80, 20, 90),  (570, 90, 190, 90, 30, 90),
+    (460, 340, 90, 95, 0, 115),  (460, 340, 140, 70, 15, 75),  (460, 340, 190, 70, 0, 90),
+    (560, 340, 190, 105, 0, 90),  (560, 340, 140, 105, -15, 105),  (560, 340, 90, 95, 10, 75),
+    (660, 340, 90, 85, -10, 105),  (660, 340, 140, 100, -20, 90),  (660, 340, 190, 90, -30, 90),
 ]
 
 
@@ -102,9 +107,9 @@ def mirror(pose):
 
 
 def flange_for_board(pose):
-    """Board-middle pose -> flange pose: BOARD_REACH back along the fingers (the tool's z axis)."""
+    """Board-middle pose -> flange pose: BOARD_OFFSET back, turned with the gripper."""
     x, y, z, rx, ry, rz = pose
-    fx, fy, fz = np.array([x, y, z], float) - BOARD_REACH * orient_zyx(rx, ry, rz)[:, 2]
+    fx, fy, fz = np.array([x, y, z], float) - orient_zyx(rx, ry, rz) @ np.array(BOARD_OFFSET)
     return (round(float(fx), 1), round(float(fy), 1), round(float(fz), 1), rx, ry, rz)
 
 
@@ -211,7 +216,11 @@ def centre_errors(A, B, Y, Z):
 
 
 def depth_correction(samples, folder, k):
-    """Fit Z_true = scale * depth + offset over all board corners of all poses."""
+    """Z_true = depth_scale * depth over all board corners of all poses (depth_offset is 0).
+
+    A scale alone: the board's depths only span ~150 mm, too little to fit a slope and an offset
+    against stereo noise. The median ratio also ignores corners where the depth missed the board.
+    """
     pairs = []
     for s in samples:
         depth = cv2.imread(os.path.join(folder, "depth", f"{s['image']}.png"), cv2.IMREAD_UNCHANGED)
@@ -229,11 +238,12 @@ def depth_correction(samples, folder, k):
     if len(pairs) < 10:
         return None
     d, z = np.array(pairs).T
-    scale, offset = np.linalg.lstsq(np.c_[d, np.ones_like(d)], z, rcond=None)[0]
-    rms = float(np.sqrt(np.mean((scale * d + offset - z) ** 2)))
-    raw = float(np.sqrt(np.mean((d - z) ** 2)))
-    return {"depth_scale": float(scale), "depth_offset": float(offset),
-            "rms_before_mm": raw, "rms_after_mm": rms, "points": len(pairs)}
+    scale = float(np.median(z / d))
+    good = np.abs(z / d - scale) < 0.03
+    rms = float(np.sqrt(np.mean((scale * d[good] - z[good]) ** 2)))
+    raw = float(np.sqrt(np.mean((d[good] - z[good]) ** 2)))
+    return {"depth_scale": scale, "depth_offset": 0.0,
+            "rms_before_mm": raw, "rms_after_mm": rms, "points": int(good.sum())}
 
 
 def solve(folder):
@@ -283,8 +293,9 @@ def solve(folder):
     else:
         print("Depth correction: not enough depth readings at the board corners")
 
-    result = {"method": "handeye_charuco", "arm": session.get("arm", "left"), "R": Y[:3, :3].tolist(), "t": Y[:3, 3].tolist(),
-              "intrinsics": k, "T_flange_board": Z.tolist(),
+    result = {"method": "handeye_charuco", "arm": session.get("arm", "left"),
+              "scale": 1.0, "R": Y[:3, :3].tolist(), "t": Y[:3, 3].tolist(),
+              "intrinsics": k, "tag_offset": [0.0, 0.0, 0.0], "T_flange_board": Z.tolist(),
               "depth_scale": dc["depth_scale"] if dc else 1.0,
               "depth_offset": dc["depth_offset"] if dc else 0.0,
               "fit_error_mm": float(fit_err.mean()), "unseen_error_mm": float(unseen.mean()),
@@ -309,6 +320,26 @@ def poses_for_arm():
 def move_flange(pose):
     x, y, z, rx, ry, rz = pose
     return robot_job("move", {"arm": ARM, **MOVE, "x": x, "y": y, "z": z, "rx": rx, "ry": ry, "rz": rz})
+
+
+def park_right():
+    """Right arm HOME, then to RIGHT_PARK_XY with the same height and orientation."""
+    if not robot_job("home", {**MOVE, "arm": "right"}):
+        return False
+    r = requests.get(f"{cc.ROBOT_URL}/robot/arms/right/pose", headers=cc.HEADERS,
+                     params={"tool": "tool0", "wobj": "wobj0"}, timeout=10)
+    r.raise_for_status()
+    p = r.json()
+    w, qx, qy, qz = p["q1"], p["q2"], p["q3"], p["q4"]
+    R = np.array([[1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - w * qz), 2 * (qx * qz + w * qy)],
+                  [2 * (qx * qy + w * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - w * qx)],
+                  [2 * (qx * qz - w * qy), 2 * (qy * qz + w * qx), 1 - 2 * (qx * qx + qy * qy)]])
+    rz = np.degrees(np.arctan2(R[1, 0], R[0, 0]))
+    ry = np.degrees(np.arcsin(-np.clip(R[2, 0], -1, 1)))
+    rx = np.degrees(np.arctan2(R[2, 1], R[2, 2]))
+    print(f"  right arm HOME: x {p['x']:.1f}  y {p['y']:.1f}  z {p['z']:.1f}  rx {rx:.1f}  ry {ry:.1f}  rz {rz:.1f}")
+    body = {"x": RIGHT_PARK_XY[0], "y": RIGHT_PARK_XY[1], "z": p["z"], "rx": rx, "ry": ry, "rz": rz}
+    return robot_job("move", {**MOVE, "arm": "right", **{k: round(float(v), 1) for k, v in body.items()}})
 
 
 def home_arm():
@@ -348,7 +379,7 @@ def take_board():
     print(f"Going to the grip pose {pose}")
     if not move_flange(pose) or not gripper("open"):
         return False
-    return confirm("Place the board between the fingers. Grip it?") and gripper("grip")
+    return confirm("Attach board") and gripper("grip")
 
 
 def give_back_board():
@@ -356,30 +387,28 @@ def give_back_board():
     pose = side(RELEASE_POSE)
     print(f"Going to the release pose {pose}")
     move_flange(pose)
-    if confirm("Hold the board. Release it now?"):
+    if confirm("Remove board"):
         gripper("open")
     else:
         print("  Board kept in the gripper.")
 
 
 def measure(folder, n):
-    """Grab FRAMES frames, drop the first, keep the one with the most board corners."""
-    best = None
-    for i in range(FRAMES):
+    """Grab FRAMES frames and average each board corner over the frames it was found in."""
+    seen = {}
+    for _ in range(FRAMES):
         rgb, depth = capture()
-        if i == 0:
-            continue                       # may still be from before the move
         det = detect(rgb)
-        if det and (best is None or len(det["ids"]) > len(best[0]["ids"])):
-            best = (det, rgb, depth)
+        if det:
+            for cid, uv in zip(det["ids"], det["corners"]):
+                seen.setdefault(cid, []).append(uv)
         time.sleep(0.2)
-    if best is None:
-        cv2.imwrite(os.path.join(folder, "rgb", f"{n}.jpg"), rgb)
-        return None
-    det, rgb, depth = best
     cv2.imwrite(os.path.join(folder, "rgb", f"{n}.png"), rgb)
     cv2.imwrite(os.path.join(folder, "depth", f"{n}.png"), depth)
-    return det
+    if len(seen) < MIN_CORNERS:
+        return None
+    ids = sorted(seen)
+    return {"ids": ids, "corners": [np.mean(seen[c], axis=0).tolist() for c in ids]}
 
 
 def run(auto):
@@ -395,28 +424,43 @@ def run(auto):
         return auto or input(f"Enter = {what}, q = stop: ").strip().lower() != "q"
 
     lease = acquire_control()
+    if ARM == "left" and (not ask(f"right arm HOME, then to x, y {RIGHT_PARK_XY}") or not park_right()):
+        release_control(lease)
+        raise SystemExit("Stopped: right arm not moved")
     if not ask(f"go HOME ({ARM} arm)") or not home_arm() or not take_board() \
             or not ask(f"start pose {start}") or not move_flange(start):
         release_control(lease)
         raise SystemExit("Stopped before the first pose")
 
-    for n, pose in enumerate(poses, 1):
-        if not ask(f"pose {n}/{len(poses)}, board at {pose[:3]}, rot {pose[3:]}"):
-            break
-        flange = flange_for_board(pose)
-        if not move_flange(flange):
-            print(f"  pose {n}: robot did not reach it, skipped")
-            continue
+    def shoot(image, flange, target):
         time.sleep(SETTLE)
-        det = measure(folder, n)
-        print(f"  pose {n}: " + (f"{len(det['ids'])} board corners" if det else "board NOT found"))
-        session["samples"].append({"image": n, "flange": list(flange), "board_target": list(pose),
+        det = measure(folder, image)
+        print(f"  image {image}: " + (f"{len(det['ids'])} board corners" if det else "board NOT found"))
+        session["samples"].append({"image": image, "flange": list(flange), "board_target": list(target),
                                    "board": det})
         with open(os.path.join(folder, "session.json"), "w") as f:
             json.dump(session, f, indent=2)
 
+    for n, pose in enumerate(poses, 1):
+        if not ask(f"pose {n}/{len(poses)}, board at {pose[:3]}, rot {pose[3:]}"):
+            break
+        level = flange_for_board(pose[:3] + LEVEL)
+        if pose[3:] != LEVEL:
+            if not move_flange(level):
+                print(f"  pose {n}: robot did not reach it, skipped")
+                continue
+            shoot(100 + n, level, pose[:3] + LEVEL)        # the level pose on the way, image 100 + n
+        flange = flange_for_board(pose)
+        if not move_flange(flange):
+            print(f"  pose {n}: robot did not reach it, skipped")
+            continue
+        shoot(n, flange, pose)
+        if pose[3:] != LEVEL:
+            move_flange(level)                 # tilt back before moving on
+
     print(f"Going to the end pose {end}")
     move_flange(end)
+    time.sleep(SETTLE)
     give_back_board()
     release_control(lease)
     print(f"\nImages and poses saved in {folder}")
@@ -449,6 +493,6 @@ if __name__ == "__main__":
     if args.board:
         write_board()
     elif args.fit:
-        solve(args.fit)
+        solve(args.fit if os.path.isdir(args.fit) else os.path.join(HERE, args.fit))
     else:
         run(args.auto)

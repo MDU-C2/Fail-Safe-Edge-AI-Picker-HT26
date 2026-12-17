@@ -39,8 +39,8 @@ import cv2
 import numpy as np
 import requests
 
-CAMERA_URL = "http://169.254.219.127:8000/api/v1"   # camera gateway: rgb, depth, intrinsics
-ROBOT_URL = "http://169.254.219.127:8000/api/v1"        # robot API: control, RWS jobs (or --robot-url)
+GATEWAY_URL = "http://169.254.219.127:8000/api/v1"   # robot and camera, as in handeye_calibration.py (or --url)
+CAMERA_URL = ROBOT_URL = GATEWAY_URL
 HEADERS = {"Authorization": "Bearer BAD_TOKEN_OPERATOR", "X-Dev-Client": "operator"}
 ROBOT_TIMEOUT = 90               # s, longer than the gateway's own 60 s job timeout
 # Sent with every move and home (the gateway sets the arm's speed per job; left out it is 50 mm/s, 100 %)
@@ -289,6 +289,7 @@ def solve(folder, exclude=()):
 
     result = {"scale": float(scale), "R": R.tolist(), "t": (t).tolist(),
               "intrinsics": k, "tag_offset": list(TAG_OFFSET),
+              "depth_scale": 1.0, "depth_offset": 0.0,
               "fit_error_mm": float(err.mean()), "unseen_error_mm": float(unseen.mean()),
               "unseen_error_xyz_mm": np.abs(unseen_xyz).mean(axis=0).tolist(),
               "images_used": [s["image"] for s in samples], "session": os.path.basename(folder)}
@@ -351,10 +352,10 @@ if __name__ == "__main__":
     parser.add_argument("--auto", action="store_true", help="run all poses without waiting for Enter")
     parser.add_argument("--fit", metavar="SESSION_FOLDER", help="refit a saved session, no robot")
     parser.add_argument("--exclude", nargs="*", type=int, default=[], help="image numbers to leave out")
-    parser.add_argument("--robot-url", help="robot API address, e.g. http://192.168.0.5:8000/api/v1")
+    parser.add_argument("--url", default=GATEWAY_URL, help="gateway address")
     args = parser.parse_args()
-    if args.robot_url:
-        ROBOT_URL = args.robot_url.rstrip("/")
+    CAMERA_URL = ROBOT_URL = args.url.rstrip("/")
+    print(f"Gateway: {ROBOT_URL}")
 
     if args.fit:
         solve(args.fit, set(args.exclude))
