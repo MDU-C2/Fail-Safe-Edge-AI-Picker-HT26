@@ -4,7 +4,7 @@ import json
 import unittest
 
 from pick_order import set_web_grips
-from tray import TRAY_FILE, grip_rule, load_tray, walls
+from tray import ANGLE_TOLERANCE_DEG, TRAY_FILE, grip_rule, load_tray, walls
 
 # A square tray 400..800 x -200..200 with one pin row along X at y = 0, a pin every 30 mm.
 TRAY = {"corners": [[400, -200], [400, 200], [800, 200], [800, -200]],
@@ -51,7 +51,7 @@ class TrayGripTests(unittest.TestCase):
         set_web_grips([target, neighbour], tray=TRAY)
         self.assertEqual(target["grip_rule"], "pins")
         turn = abs(((target["rz"] - 180) + 90) % 180 - 90)
-        self.assertGreaterEqual(turn, 80)                       # within 10 degrees of across
+        self.assertGreaterEqual(turn, 90 - ANGLE_TOLERANCE_DEG)  # within the rule tolerance of across
 
     def test_only_a_pin_inside_the_shrunk_base_counts(self):
         # 50 mm base is checked as 46 mm: radius 23. Pin at (600, 0).
@@ -105,6 +105,20 @@ class TrayGripTests(unittest.TestCase):
         self.assertEqual(len(walls(tray)), 4)
         self.assertEqual([len(row["pins"]) for row in tray["pin_rows"]], [11, 17, 16])
         json.dumps(tray)
+
+    def test_a_lone_cup_near_pins_takes_the_angle_farthest_from_the_pins(self):
+        # Scan 2026-12-15 11:14: lone cup next to the right pin row. The default angle (rz 180)
+        # cleared the pins by only 7.9 mm; pins first turns the jaws diagonal, farther away.
+        from pick_order import clearance
+        from tray import pin_heads
+        tray = load_tray()
+        target = cup(513.7, 227.9, diameter=56.4)
+        set_web_grips([target], tray=tray)
+        self.assertTrue(target["grip_safe"])
+        self.assertNotEqual(target["rz"], 180.0)
+        margin = target["aperture"] - 56.4
+        self.assertGreater(clearance(target, [target], target["rz"] - 180, margin, (), pin_heads(tray)),
+                           clearance(target, [target], 0, margin, (), pin_heads(tray)) + 2)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ TRAY_FILE = Path(__file__).resolve().parent / "tray.json"
 PIN_BASE_SHRINK_MM = 4.0      # base circle checked this much smaller in diameter (50 mm base -> 46 mm)
 DEFAULT_BASE_DIAMETER_MM = 55.0   # when a cup has no measured base diameter
 EDGE_ZONE_MM = 90.0           # cup centre this close to a wall = "close to the edge"
-ANGLE_TOLERANCE_DEG = 10.0    # the jaws may turn this much away from the rule's angle
+ANGLE_TOLERANCE_DEG = 60.0    # the jaws may turn this much away from the rule's angle (was 10; 2026-12-15: diagonal grips between packed cups; every pin head is still checked)
 
 
 def load_tray(path=TRAY_FILE):
