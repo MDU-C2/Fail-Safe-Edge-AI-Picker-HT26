@@ -42,6 +42,7 @@ JAW_RADIUS_MM = 10.0              # a jaw seen from above, as a circle (finger a
 TAPER_MM = 10.0                   # other cups are wider at jaw height than at the base - MEASURE
 PIN_RADIUS_MM = 3.0               # a tray pin head seen from above (wire + a little) - MEASURE
 PIN_PRIORITY_TOL_MM = 2.0         # near pins: only angles within this of the most pin-clear one
+PIN_NEAR_MM = 20.0                # pins this close to a jaw at some angle: pins-first angle (2026-12-15)
 DEFAULT_DIAMETER_MM = 75.0        # when a cup has no measured diameter
 ANGLE_STEP_DEG = 1
 MIN_GAP_MM = 5.0                  # a grip is safe when every gap is at least this
@@ -203,13 +204,18 @@ def grip_angle(cup, cups, walls=(), preferred_deg=None, allowed=None, pins=()):
         angles = [a for a in angles if _angle_gap(a, centre) <= tolerance]
         if _angle_gap(preferred_deg, centre) > tolerance:
             preferred_deg = round((centre + 90) % 180 - 90)
-    best = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=False)
-    # Pins first (user, 2026-12-03): when no angle is safe for both the pins and the neighbouring
-    # cups, the pins win: the jaws take the angle farthest from the pins (beside a row: parallel
-    # to it, within PIN_PRIORITY_TOL_MM) and the cups only choose among those angles.
-    if best[1] < MIN_GAP_MM and pins and any(
-            clearance(cup, (), a, MAX_MARGIN_MM, (), pins) < MIN_GAP_MM for a in angles):
+    # Pins first (user, 2026-12-15): with pins near the jaws (some angle within PIN_NEAR_MM),
+    # avoiding the pins is the priority: the jaws take the angle farthest from the pins (within
+    # PIN_PRIORITY_TOL_MM) and the neighbouring cups only turn them a bit among those angles.
+    # Only when that is not safe for the cups, any angle that clears pins AND cups is used.
+    if pins and any(clearance(cup, (), a, MAX_MARGIN_MM, (), pins) < PIN_NEAR_MM for a in angles):
         best = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=True)
+        if best[1] < MIN_GAP_MM:
+            other = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=False)
+            if other[1] >= MIN_GAP_MM:             # only a fully safe one; else the pins still win
+                best = other
+    else:
+        best = _search_angle(cup, cups, walls, pins, angles, preferred_deg, pins_first=False)
     angle, gap, margin = best
     gap = min(gap, 999.0)                          # nothing around it: no infinity in cups.json
     diameter = _measured_diameter(cup)

@@ -147,6 +147,7 @@ def build_inventory(objects, *, capture_id, frame, calibration_id, gateway, imag
                      or any(base.get(flag) is True for flag in ACCEPTANCE_FLAGS))
         if supported:
             entries.append((base, parent, None))
+    entries, suppressed = _merge_duplicate_bases(entries)
     cups = []
     for cup_id, (point, parent, reason) in enumerate(entries, 1):
         diameter = point.get("diameter_mm") if point["class"] == "CUP BASE" else None
@@ -207,8 +208,86 @@ def build_inventory(objects, *, capture_id, frame, calibration_id, gateway, imag
         "model": model,
         "images": images,
         "cups": cups,
+        "suppressed_base_detections": suppressed,   # ghost bases merged into a real one
         "tray": tray or None,                       # for the 3D view
     }
+
+
+# ==== duplicate bases ====
+# One real cup is sometimes detected as 2-3 CUP BASEs (2026-12-15): the camera sees the
+# upside-down cup at an angle and the model also calls the rim a base. The ghosts had lower
+# confidence and either covered most of the real base (93 %) or were the rim: in the same CUP
+# box, much lower (z 47-100 vs 123-131 mm). Two real cups cannot overlap by half (touching
+# cups: 3 %), and real neighbours have their own CUP box at a similar height, so they are kept.
+DUPLICATE_OVERLAP = 0.5           # base circles overlapping more than this (of the smaller): one cup (user)
+DUPLICATE_BASE_MM = 30.0          # only without diameters: centres closer than this: one cup
+DUPLICATE_LOWER_MM = 15.0         # same CUP box and this much lower than the kept base: the rim
+DUPLICATE_DIAMETER_MM = 12.0      # same CUP box and diameter this far off the kept base: not a base
+
+
+def _merge_duplicate_bases(entries):
+    """(kept entries, suppressed list). entries are sorted by confidence, highest first; each
+    base is dropped if it overlaps a kept base by more than half (any CUP box), or, in the same
+    CUP box as a kept base, is much lower (the rim) or the wrong size. Others are kept."""
+    kept, suppressed = [], []
+    for entry in entries:
+        base, parent = entry[0], entry[1]
+        for other in kept:
+            reason = _duplicate_reason(base, other[0], same_box=parent is not None and other[1] is parent)
+            if reason:
+                suppressed.append({"detection_id": base.get("detection_id"),
+                                   "kept_detection_id": other[0].get("detection_id"),
+                                   "confidence": measurement(base.get("confidence")),
+                                   "reason": reason})
+                break
+        else:
+            kept.append(entry)
+    return kept, suppressed
+
+
+def base_overlap(base, kept):
+    """Share of the smaller base circle covered by the other (0..1), None without data."""
+    values = [measurement(point.get(key)) for point in (base, kept)
+              for key in ("robot_x_mm", "robot_y_mm", "diameter_mm")]
+    if None in values:
+        return None
+    x1, y1, d1, x2, y2, d2 = values
+    r1, r2 = d1 / 2, d2 / 2
+    if r1 <= 0 or r2 <= 0:
+        return None
+    d = math.hypot(x1 - x2, y1 - y2)
+    if d >= r1 + r2:
+        return 0.0
+    if d <= abs(r1 - r2):
+        return 1.0
+    area = (r1 * r1 * math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1))
+            + r2 * r2 * math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2))
+            - 0.5 * math.sqrt((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)))
+    return area / (math.pi * min(r1, r2) ** 2)
+
+
+def _duplicate_reason(base, kept, *, same_box):
+    """Why base is the same cup as the (more confident) kept base, or None."""
+    def value(point, key):
+        return measurement(point.get(key))
+    overlap = base_overlap(base, kept)
+    if overlap is not None:
+        if overlap > DUPLICATE_OVERLAP:
+            return "overlapping_base"
+    elif same_box:
+        x, y, kx, ky = (value(base, "robot_x_mm"), value(base, "robot_y_mm"),
+                        value(kept, "robot_x_mm"), value(kept, "robot_y_mm"))
+        if None not in (x, y, kx, ky) and math.hypot(x - kx, y - ky) < DUPLICATE_BASE_MM:
+            return "overlapping_base"
+    if not same_box:
+        return None
+    z, kz = value(base, "robot_z_mm"), value(kept, "robot_z_mm")
+    if None not in (z, kz) and kz - z > DUPLICATE_LOWER_MM:
+        return "rim_below_base"
+    d, kd = value(base, "diameter_mm"), value(kept, "diameter_mm")
+    if None not in (d, kd) and abs(d - kd) > DUPLICATE_DIAMETER_MM:
+        return "wrong_size"
+    return None
 
 
 # On Windows, os.replace fails with "Access is denied" (WinError 5) or

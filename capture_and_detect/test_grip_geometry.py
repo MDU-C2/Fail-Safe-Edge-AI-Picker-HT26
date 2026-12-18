@@ -192,7 +192,7 @@ class GripGeometryTests(unittest.TestCase):
         self.assertEqual(cup["rz"], 270)
 
     def test_out_of_reach_neighbour_keeps_its_own_handle_as_in_v4(self):
-        cups = observe([base(x=700), base(2, x=711, u=200), handle(x=715)])["cups"]
+        cups = observe([base(x=650), base(2, x=711, u=200), handle(x=715)])["cups"]
         self.assertTrue(cups[0]["selectable"])
         self.assertFalse(cups[1]["selectable"])
         self.assertEqual([cup["has_handle"] for cup in cups], [False, True])

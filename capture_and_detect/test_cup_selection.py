@@ -102,7 +102,7 @@ class CupSelectionTests(unittest.TestCase):
         self.assertIsNone(result["cups"][1]["z"])
 
     def test_multiple_bases_and_overlapping_cups_follow_v4_candidates(self):
-        cases = [([detection("CUP", 100), detection("CUP BASE", 98), detection("CUP BASE", 102)], 2),
+        cases = [([detection("CUP", 100), detection("CUP BASE", 98), detection("CUP BASE", 102)], 1),   # same spot, same CUP box: one cup (duplicate merge, 2026-12-15)
                  ([detection("CUP", 95), detection("CUP", 105), detection("CUP BASE", 100)], 1)]
         for objects, count in cases:
             with self.subTest(count=count):

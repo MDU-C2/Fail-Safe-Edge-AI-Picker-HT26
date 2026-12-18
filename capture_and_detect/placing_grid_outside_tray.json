@@ -6,14 +6,16 @@
       "x": 350,
       "y": -260,
       "z": 230,
-      "occupied": true
+      "occupied": true,
+      "reserved": true,
+      "reservation_id": "5e4bba02b6ef442a8dc568be66ff6a5f"
     },
     {
       "id": 3,
       "x": 450,
       "y": -260,
       "z": 230,
-      "occupied": true
+      "occupied": false
     },
     {
       "id": 4,
@@ -27,14 +29,14 @@
       "x": 350,
       "y": -380,
       "z": 230,
-      "occupied": true
+      "occupied": false
     },
     {
       "id": 9,
       "x": 450,
       "y": -380,
       "z": 230,
-      "occupied": true
+      "occupied": false
     },
     {
       "id": 10,
